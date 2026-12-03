@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the latest code from GitHub and restart the bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+ExecStart=@APP_DIR@/deploy/deploy.sh
+TimeoutStartSec=600
