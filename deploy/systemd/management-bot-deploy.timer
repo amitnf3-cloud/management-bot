@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for a new version of the bot every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+Unit=management-bot-deploy.service
+
+[Install]
+WantedBy=timers.target

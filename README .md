@@ -81,7 +81,7 @@ Warehouse math: `available = total - issued - missing`.
 Requires Python 3.9+.
 
 ```bash
-pip install -r requirements.txt psycopg2-binary
+pip install -r requirements.txt
 ```
 
 Create a `.env` file (never commit it):
@@ -119,22 +119,40 @@ python bot/main.py
 
 ## Deploy to EC2
 
-Run `scp` from your local machine, not inside the SSH session:
+Deploys are automatic. The server follows the `main` branch:
+
+1. Open a pull request. GitHub Actions runs the checks in `.github/workflows/check.yml`.
+2. Merge it. Within a minute, a systemd timer on the server (`management-bot-deploy.timer`) pulls the new commit, installs requirements if they changed, compiles the code and restarts the bot.
+3. If the bot does not stay up for 20 seconds, the server goes back to the previous commit by itself and skips the bad one until a newer commit arrives.
+
+Nothing needs to be opened to the internet and no key is stored on GitHub: the server pulls from the public repo.
+
+On the server (as `ec2-user`):
 
 ```bash
-scp bot/main.py ec2-user@<EC2_IP>:~/
+~/management-bot/deploy/server-setup.sh status   # what runs now, last updates
+~/management-bot/deploy/rollback.sh              # emergency: go back one version, pause updates
+~/management-bot/deploy/rollback.sh --resume     # turn updates back on
+sudo journalctl -u management-bot-deploy -n 50   # deploy log
+sudo journalctl -u tzanchanim-bot -f             # bot log
 ```
 
-Then on the server:
+The clean way to undo a change is the "Revert" button on the merged pull request; the server deploys the revert like any other change.
+
+Optional: add `DEPLOY_NOTIFY_CHAT_ID=<your Telegram user id>` to `.env` on the server to get a Telegram message after every deploy or rollback.
+
+Settings (branch, services to restart, health wait) are in `deploy/config.sh`. A second process, such as a web server for a mini app, only needs its service name added there.
+
+First-time setup on the server:
 
 ```bash
-sudo systemctl stop tzanchanim-bot
-mv ~/main.py ~/bot/main.py
-sudo systemctl start tzanchanim-bot
-sudo systemctl status tzanchanim-bot
+sudo dnf install -y git
+git clone https://github.com/amitnf3-cloud/management-bot.git ~/management-bot
+~/management-bot/deploy/server-setup.sh prepare
+~/management-bot/deploy/server-setup.sh switch
 ```
 
-Logs: `sudo journalctl -u tzanchanim-bot -f`
+`server-setup.sh undo` returns the service to the old setup. Database migrations are still run by hand.
 
 ## Security
 
