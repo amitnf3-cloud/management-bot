@@ -37,8 +37,8 @@ jobs:
       - name: Compile all Python files
         run: python -m compileall -q .
 
-      - name: Import the database and permission modules
-        run: python -c "import db.operations, db.excel_export, bot.access"
+      - name: Import the database, permission and web app modules
+        run: python -c "import db.operations, db.excel_export, db.app_auth, bot.access, webapp.server"
 
       - name: Check deploy scripts
         run: shellcheck -x deploy/*.sh

@@ -1,0 +1,20 @@
+# The sign-off web app server. Installed by deploy/webapp-setup.sh service.
+# Listens only on this machine; Caddy (deploy/systemd/caddy.service) faces the internet.
+[Unit]
+Description=Management sign-off web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@APP_DIR@
+ExecStart=@APP_DIR@/.venv/bin/python @APP_DIR@/webapp/server.py
+Environment=WEBAPP_HOST=127.0.0.1
+Environment=WEBAPP_PORT=8080
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

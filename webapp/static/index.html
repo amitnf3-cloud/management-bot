@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1E3A2B">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="החתמות">
+<title>מערכת החתמות</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="app" class="app">
+
+  <!-- ===== מסך טעינה ===== -->
+  <section id="view-loading" class="view view-center" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span class="muted">טוען…</span>
+  </section>
+
+  <!-- ===== מסך כניסה ===== -->
+  <section id="view-login" class="view" hidden>
+    <header class="hero">
+      <span class="hero-logo" aria-hidden="true">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      </span>
+      <h1>מערכת החתמות</h1>
+      <p>כניסה פעם אחת לכל מכשיר</p>
+    </header>
+
+    <form id="login-form" class="stack pad" novalidate>
+      <div class="card step">
+        <span class="step-num" aria-hidden="true">1</span>
+        <span>פתח את הבוט בטלגרם ולחץ <b>"קוד כניסה לאפליקציה"</b></span>
+      </div>
+
+      <fieldset class="card card-strong stack">
+        <legend class="sr-only">קוד כניסה</legend>
+        <span><span class="step-num" aria-hidden="true">2</span> הקלד את הקוד שהבוט שלח (תקף 5 דקות):</span>
+        <div class="otp" dir="ltr" id="otp">
+          <input inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="ספרה 1">
+          <input inputmode="numeric" maxlength="1" aria-label="ספרה 2">
+          <input inputmode="numeric" maxlength="1" aria-label="ספרה 3">
+          <input inputmode="numeric" maxlength="1" aria-label="ספרה 4">
+          <input inputmode="numeric" maxlength="1" aria-label="ספרה 5">
+          <input inputmode="numeric" maxlength="1" aria-label="ספרה 6">
+        </div>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </fieldset>
+
+      <div id="install-hint" class="card soft stack-sm">
+        <b>כדי שיעבוד גם בלי קליטה: הוסף למסך הבית</b>
+        <span class="muted-dark">אייפון: כפתור השיתוף בספארי ואז "הוסף למסך הבית".<br>אנדרואיד: התפריט בכרום ואז "התקן אפליקציה".</span>
+      </div>
+
+      <button type="submit" id="login-btn" class="btn btn-primary btn-xl">כניסה</button>
+    </form>
+  </section>
+
+  <!-- ===== מסך בית (שלב ראשון: בדיקת עבודה בלי קליטה) ===== -->
+  <section id="view-home" class="view" hidden>
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="stack-xs">
+          <span class="topbar-sub" id="home-level"></span>
+          <span class="topbar-title" id="home-name"></span>
+        </div>
+        <span id="net-pill" class="pill" role="status"></span>
+      </div>
+    </header>
+
+    <main class="stack pad">
+      <div class="card stack-sm">
+        <h2>שלב ראשון: בדיקת עבודה בלי קליטה</h2>
+        <p class="muted-dark">כל לחיצה יוצרת פעולת בדיקה שנשמרת בטלפון. כשיש קליטה היא נשלחת לשרת לבד. כדי לבדוק: העבר למצב טיסה, סגור את האפליקציה, פתח אותה שוב מהסמל במסך הבית, ולחץ כמה פעמים.</p>
+      </div>
+
+      <button type="button" id="add-op" class="btn btn-primary btn-xl">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        הוסף פעולת בדיקה
+      </button>
+
+      <section class="stack-sm" aria-labelledby="ops-title">
+        <div class="row-between">
+          <h2 id="ops-title">פעולות אחרונות</h2>
+          <button type="button" id="sync-now" class="btn-link">שלח עכשיו</button>
+        </div>
+        <ul id="ops-list" class="list"></ul>
+        <p id="ops-empty" class="muted">עוד אין פעולות.</p>
+      </section>
+
+      <button type="button" id="logout" class="btn btn-ghost">התנתק מהמכשיר הזה</button>
+      <p class="muted center" id="app-version"></p>
+    </main>
+  </section>
+
+</div>
+</body>
+</html>

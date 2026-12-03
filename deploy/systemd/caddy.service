@@ -1,0 +1,20 @@
+# Caddy: gets a free HTTPS certificate for the app's domain and passes requests
+# to the web app on 127.0.0.1:8080. Installed by deploy/webapp-setup.sh caddy.
+[Unit]
+Description=Caddy HTTPS front for the web app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=5
+Environment=XDG_DATA_HOME=/var/lib/caddy
+Environment=XDG_CONFIG_HOME=/var/lib/caddy
+
+[Install]
+WantedBy=multi-user.target
