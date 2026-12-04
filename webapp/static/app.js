@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -147,6 +147,7 @@ const state = {
   stack: [],          // מסכים פתוחים
   basket: null,       // { soldierId, items: Map(id -> qty), kits: Set }
   sig: null,          // מצב מסך החתימה
+  bat: null,          // רישום מול הגדוד שבעריכה
 };
 
 function cachedUser() {
@@ -301,6 +302,7 @@ function render(scrollTop) {
     const el = root.querySelector('[data-keep="' + keepFocus + '"]');
     if (el) { el.focus(); const v = el.value; el.value = ""; el.value = v; }
   }
+  if (scr.name === "batsign") batFooter();
   if (scrollTop) window.scrollTo(0, 0);
 }
 
@@ -360,7 +362,10 @@ function screenHome() {
       h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
         icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
         icon("chev", 20, "chev")),
-      h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי, דיווח חוסר ומול הגדוד נשארים בינתיים בבוט. הם יגיעו לכאן בשלבים הבאים.")),
+      batData() ? h("button", { type: "button", class: "tile-sm", onclick: () => go("battalion") },
+        icon("box", 24), h("span", { class: "tile-text" }, h("b", null, "מול הגדוד"), h("span", { class: "row-sub" }, "מה חתום מול הגדוד ואצל מי, חתמנו וזיכינו")),
+        icon("chev", 20, "chev")) : null,
+      h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי ודיווח חוסר לחיילים נשארים בינתיים בבוט. הם יגיעו לכאן בשלבים הבאים.")),
       recentIds.length ? h("section", { class: "stack-sm" },
         h("h2", { class: "sec" }, "חיילים אחרונים"),
         h("div", { class: "chips" }, recentIds.map((id) => {
@@ -867,6 +872,7 @@ async function voidSignoff(clientOpId, local) {
 function wireOp(o) {
   const out = { client_op_id: o.client_op_id, type: o.type, client_time: o.client_time };
   if (o.type === "issue") Object.assign(out, { soldier_id: o.soldier_id, items: o.items, method: o.method, signature: o.signature, digits: o.digits });
+  else if (o.type === "battalion") Object.assign(out, { kind: o.kind, holder_id: o.holder_id, holder_name: o.holder_name, form_number: o.form_number, lines: o.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { item_name: l.item_name, qty: l.qty })) });
   else out.target_client_op_id = o.target_client_op_id;
   return out;
 }
@@ -881,7 +887,7 @@ async function sync(manual) {
       if (!pending.length) break;
       const { status, data } = await api("/api/ops", { ops: pending.map(wireOp) });
       if (status === 401) { needLogin(); return; }
-      if (status === 403) { toast("אין לך הרשאה להחתים חיילים."); break; }
+      if (status === 403) { toast("אין לך הרשאה לפעולה הזו."); break; }
       if (status !== 200) break;
       let stop = false;
       for (const r of data.results || []) {
@@ -1141,9 +1147,361 @@ function screenShortages() {
       offlineDataNote()));
 }
 
+/* ===================== מול הגדוד ===================== */
+const batData = () => (state.snap && state.snap.battalion) || null;
+function cleanName(s) { return (s || "").split(/\s+/).filter(Boolean).join(" "); }
+
+/* מלאי מול הגדוד, כולל רישומים שעוד לא נשלחו או שעוד לא משתקפים בשרת */
+function batView() {
+  const b = batData() || { items: [], holders: [], holdings: [], my_ops: [] };
+  const holders = new Map(b.holders.map((x) => [String(x.id), { key: String(x.id), id: x.id, name: x.name }]));
+  const items = new Map(b.items.map((x) => [String(x.id), { key: String(x.id), id: x.id, name: x.name, total: x.total }]));
+  const hold = new Map();
+  const cell = (hk) => { if (!hold.has(hk)) hold.set(hk, new Map()); return hold.get(hk); };
+  for (const x of b.holdings) cell(String(x.holder_id)).set(String(x.item_id), x.qty);
+
+  const holderKey = (id, name) => {
+    if (id) return String(id);
+    const n = cleanName(name);
+    for (const x of holders.values()) if (x.name === n) return x.key;
+    const k = "n:" + n;
+    if (!holders.has(k)) holders.set(k, { key: k, id: null, name: n });
+    return k;
+  };
+  const itemKey = (id, name) => {
+    if (id) return String(id);
+    const n = cleanName(name);
+    for (const x of items.values()) if (x.name === n) return x.key;
+    const k = "n:" + n;
+    if (!items.has(k)) items.set(k, { key: k, id: null, name: n, total: 0 });
+    return k;
+  };
+  const apply = (op, sign) => {
+    const hk = holderKey(op.holder_id, op.holder_name);
+    for (const ln of op.lines || []) {
+      const ik = itemKey(ln.item_id, ln.item_name);
+      const d = (op.kind === "issue" ? 1 : -1) * sign * ln.qty;
+      const m = cell(hk);
+      m.set(ik, Math.max(0, (m.get(ik) || 0) + d));
+      const it = items.get(ik);
+      if (it) it.total = Math.max(0, it.total + d);
+    }
+  };
+  const localById = new Map(state.ops.map((o) => [o.client_op_id, o]));
+  const serverById = new Map(b.my_ops.map((o) => [o.client_op_id, o]));
+  for (const op of overlayOps()) {
+    if (op.type === "battalion") apply(op, 1);
+    else if (op.type === "battalion_void") {
+      const t = localById.get(op.target_client_op_id) || serverById.get(op.target_client_op_id);
+      if (t) apply(t, -1);
+    }
+  }
+  const held = (hk) => Array.from(hold.get(hk) || [], ([ik, qty]) => ({ key: ik, item: items.get(ik), qty }))
+    .filter((x) => x.qty > 0 && x.item).sort((a, c) => a.item.name.localeCompare(c.item.name, "he"));
+  return { holders, items, hold, held, holderKey, itemKey };
+}
+
+function batVoided(id) {
+  return state.ops.some((o) => o.type === "battalion_void" && o.target_client_op_id === id && o.status !== "rejected");
+}
+
+function batRecent() {
+  const rows = [];
+  const seen = new Set();
+  for (const op of state.ops.filter((o) => o.type === "battalion")) {
+    seen.add(op.client_op_id);
+    rows.push({ op, status: op.status, error: op.error, voided: batVoided(op.client_op_id) });
+  }
+  for (const op of (batData() || { my_ops: [] }).my_ops) {
+    if (seen.has(op.client_op_id)) continue;
+    rows.push({ op, status: "saved", voided: op.voided || batVoided(op.client_op_id) });
+  }
+  return rows.sort((a, b) => (b.op.client_time || b.op.time).localeCompare(a.op.client_time || a.op.time)).slice(0, 8);
+}
+
+function batOpLabel(op, v) {
+  const holder = op.holder_name || (v.holders.get(String(op.holder_id)) || {}).name || "איש מפל״ג";
+  const units = (op.lines || []).reduce((n, l) => n + l.qty, 0);
+  const names = (op.lines || []).map((l) => (l.item_name || (v.items.get(String(l.item_id)) || {}).name || "פריט") + " " + l.qty);
+  return { holder, units, names };
+}
+
+function batRow(r, v) {
+  const op = r.op;
+  const { holder, names } = batOpLabel(op, v);
+  let sub, dot;
+  if (r.voided) { sub = "בוטל"; dot = "dot-void"; }
+  else if (r.status === "pending") { sub = "ממתין לשליחה"; dot = "dot-pending"; }
+  else if (r.status === "rejected") { sub = "נדחה: " + (r.error || ""); dot = "dot-error"; }
+  else { sub = "נשמר"; dot = "dot-ok"; }
+  return h("li", { class: "row" },
+    h("span", { class: "dot " + dot, "aria-hidden": "true" }),
+    h("span", { class: "row-main" },
+      h("span", { class: "row-title" }, (op.kind === "issue" ? "חתמנו · " : "זיכינו · ") + holder),
+      h("span", { class: "row-sub" }, names.slice(0, 3).join(", ") + (names.length > 3 ? " ועוד " + (names.length - 3) : "")),
+      h("span", { class: "row-sub" }, (op.form_number ? "טופס " + op.form_number + " · " : "") + sub + " · " + timeLabel(op.client_time || op.time))),
+    !r.voided && r.status !== "rejected"
+      ? h("button", { type: "button", class: "btn-link", onclick: () => batConfirmVoid(op, holder) }, "ביטול")
+      : null);
+}
+
+function screenBattalion(scr) {
+  if (!batData()) return screenHome();
+  scr.tab = scr.tab || "items";
+  scr.q = scr.q || "";
+  const v = batView();
+  const q = scr.q.trim();
+  const holderList = Array.from(v.holders.values()).map((x) => ({ x, held: v.held(x.key) }))
+    .filter((r) => r.held.length || r.x.id).sort((a, b) => a.x.name.localeCompare(b.x.name, "he"));
+  const byItem = new Map();
+  for (const r of holderList) for (const hi of r.held) {
+    if (!byItem.has(hi.key)) byItem.set(hi.key, []);
+    byItem.get(hi.key).push({ name: r.x.name, qty: hi.qty });
+  }
+  const itemList = Array.from(v.items.values()).filter((i) => i.total > 0 || byItem.has(i.key))
+    .sort((a, b) => a.name.localeCompare(b.name, "he"));
+  const totalUnits = itemList.reduce((n, i) => n + i.total, 0);
+  const activeHolders = holderList.filter((r) => r.held.length).length;
+
+  const stats = h("div", { class: "stats" },
+    h("div", { class: "stat" }, h("b", null, String(itemList.length)), h("span", null, "סוגי פריטים")),
+    h("div", { class: "stat" }, h("b", null, totalUnits.toLocaleString("he-IL")), h("span", null, "יחידות חתומות")),
+    h("div", { class: "stat" }, h("b", null, String(activeHolders)), h("span", null, "אנשי מפל״ג")));
+
+  const tabs = h("div", { class: "seg", role: "group", "aria-label": "תצוגה" },
+    [["items", "לפי פריט"], ["holders", "לפי איש מפל״ג"]].map(([k, t]) =>
+      h("button", { type: "button", class: "seg-btn" + (scr.tab === k ? " seg-on" : ""), "aria-pressed": scr.tab === k ? "true" : "false", onclick: () => { scr.tab = k; render(false); } }, t)));
+
+  let list;
+  if (scr.tab === "items") {
+    const shown = itemList.filter((i) => !q || i.name.includes(q));
+    list = shown.length ? h("ul", { class: "list" }, shown.map((i) => {
+      const hs = byItem.get(i.key) || [];
+      const inHand = hs.reduce((n, x) => n + x.qty, 0);
+      const free = i.total - inHand;
+      return h("li", { class: "wrow" },
+        h("div", { class: "row-between" },
+          h("span", { class: "row-title" }, i.name),
+          h("span", null, h("b", { class: "big-num-sm" }, i.total.toLocaleString("he-IL")), " סה״כ")),
+        hs.length ? h("div", { class: "chips" }, hs.map((x) => h("span", { class: "ichip" }, x.name + " " + x.qty))) : null,
+        free > 0 ? h("span", { class: "row-sub" }, free + " לא משויכים לאיש מפל״ג") : null);
+    })) : h("p", { class: "card muted center" }, q ? "לא נמצא פריט." : "עוד לא נרשם ציוד מול הגדוד.");
+  } else {
+    const shown = holderList.filter((r) => r.held.length && (!q || r.x.name.includes(q) || r.held.some((x) => x.item.name.includes(q))));
+    list = shown.length ? h("ul", { class: "list" }, shown.map((r) => h("li", { class: "wrow" },
+      h("div", { class: "row-between" },
+        h("span", { class: "row-title" }, r.x.name),
+        h("span", null, h("b", { class: "big-num-sm" }, String(r.held.reduce((n, x) => n + x.qty, 0))), " יח׳")),
+      h("div", { class: "chips" }, r.held.map((x) => h("span", { class: "ichip" }, x.item.name + " " + x.qty))),
+      h("button", { type: "button", class: "btn-link", onclick: () => batStart("return", r.x) }, "זיכוי מ" + r.x.name))))
+      : h("p", { class: "card muted center" }, q ? "לא נמצא." : "אף איש מפל״ג לא מחזיק ציוד.");
+  }
+
+  const recent = batRecent();
+  return h("div", { class: "screen screen-footer" },
+    topbar("מול הגדוד", "מה חתום מול הגדוד ואצל מי", { dark: true, below: stats, right: netPill("dark") }),
+    h("main", { class: "stack pad" },
+      tabs,
+      h("label", { class: "search search-sm" }, icon("search", 18),
+        h("input", { type: "search", "data-keep": "batq", placeholder: scr.tab === "items" ? "חפש פריט" : "חפש איש מפל״ג או פריט", value: scr.q, "aria-label": "חיפוש", oninput: (e) => { scr.q = e.target.value; render(false); } })),
+      list,
+      recent.length ? h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, "רישומים אחרונים שלי"),
+        h("ul", { class: "list" }, recent.map((r) => batRow(r, v)))) : null,
+      offlineDataNote()),
+    h("footer", { class: "footer" },
+      h("div", { class: "two" },
+        h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: () => batStart("issue") }, icon("plus", 20), "חתמנו"),
+        h("button", { type: "button", class: "btn btn-ghost btn-xl", onclick: () => batStart("return") }, icon("undo", 20), "זיכינו"))));
+}
+
+function batStart(kind, holder) {
+  state.bat = { kind, holderKey: holder ? holder.key : null, newHolder: "", addingHolder: false, lines: [], q: "", form: "", error: "" };
+  go("batsign", {});
+}
+
+function batLineKey(ln) { return ln.item_id ? String(ln.item_id) : "n:" + ln.item_name; }
+
+function batAddLine(item, name, max) {
+  const b = state.bat;
+  const ln = item ? { item_id: item.id, item_name: item.name, qty: 1 } : { item_id: null, item_name: cleanName(name), qty: 1 };
+  if (!ln.item_name) return;
+  const k = batLineKey(ln);
+  const ex = b.lines.find((x) => batLineKey(x) === k);
+  if (ex) ex.qty = Math.min(ex.qty + 1, max || 99999);
+  else b.lines.push(ln);
+  b.q = "";
+  b.error = "";
+  render(false);
+}
+
+function screenBatSign() {
+  const b = state.bat;
+  if (!b || !batData()) return screenHome();
+  const v = batView();
+  const isIssue = b.kind === "issue";
+  const holders = Array.from(v.holders.values()).filter((x) => isIssue || v.held(x.key).length)
+    .sort((a, c) => a.name.localeCompare(c.name, "he"));
+  const heldNow = b.holderKey ? v.held(b.holderKey) : [];
+  const maxOf = (ln) => {
+    if (isIssue) return 99999;
+    const x = heldNow.find((hi) => hi.item.id === ln.item_id);
+    return x ? x.qty : 0;
+  };
+
+  const holderChips = h("div", { class: "chips" },
+    holders.map((x) => h("button", {
+      type: "button", class: "chip" + (b.holderKey === x.key ? " chip-on" : ""), "aria-pressed": b.holderKey === x.key ? "true" : "false",
+      onclick: () => { b.holderKey = x.key; b.addingHolder = false; b.newHolder = ""; if (!isIssue) b.lines = []; render(false); },
+    }, x.name)),
+    isIssue ? h("button", { type: "button", class: "chip" + (b.addingHolder ? " chip-on" : ""), onclick: () => { b.addingHolder = true; b.holderKey = null; render(false); } }, "+ שם חדש") : null);
+
+  const newHolder = b.addingHolder ? h("input", {
+    class: "field", type: "text", "data-keep": "newholder", maxlength: "80", placeholder: "שם איש המפל״ג", value: b.newHolder, "aria-label": "שם איש מפל״ג חדש",
+    oninput: (e) => { b.newHolder = e.target.value; batFooter(); },
+  }) : null;
+
+  const rows = b.lines.map((ln, idx) => {
+    const max = maxOf(ln);
+    const set = (q) => { ln.qty = Math.max(0, Math.min(q, max)); if (!ln.qty) b.lines.splice(idx, 1); render(false); };
+    const isNew = !ln.item_id;
+    return h("li", { class: "row basket-row" },
+      h("span", { class: "row-main" },
+        h("span", { class: "row-title" }, ln.item_name),
+        h("span", { class: "row-sub" }, isNew ? "פריט חדש · יתווסף לרשימה" : (isIssue ? "סה״כ כרגע " + ((v.items.get(String(ln.item_id)) || {}).total || 0) : "רשום אצלו " + max))),
+      h("span", { class: "stepper" },
+        h("button", { type: "button", class: "step-btn", "aria-label": "הפחת " + ln.item_name, onclick: () => set(ln.qty - 1) }, icon("minus", 20)),
+        h("input", {
+          class: "qty-input", type: "text", inputmode: "numeric", "data-keep": "bq" + idx, value: String(ln.qty), "aria-label": "כמות " + ln.item_name,
+          oninput: (e) => { const n = parseInt(e.target.value.replace(/\D/g, ""), 10); ln.qty = isNaN(n) ? 0 : Math.min(n, max); batFooter(); },
+          onblur: (e) => { if (!ln.qty) { b.lines.splice(idx, 1); render(false); } else e.target.value = String(ln.qty); },
+        }),
+        h("button", { type: "button", class: "step-btn step-plus", "aria-label": "הוסף " + ln.item_name, onclick: () => set(ln.qty + 1) }, icon("plus", 20))));
+  });
+
+  // הוספת שורה: חיפוש פריט קיים או שם חדש
+  let adder = null;
+  if (isIssue || b.holderKey) {
+    const q = cleanName(b.q);
+    const inLines = new Set(b.lines.map(batLineKey));
+    let options;
+    if (isIssue) options = Array.from(v.items.values()).filter((i) => i.id && !inLines.has(String(i.id)) && (!q || i.name.includes(q)))
+      .sort((a, c) => a.name.localeCompare(c.name, "he")).map((i) => ({ item: i, sub: "סה״כ " + i.total, max: 99999 }));
+    else options = heldNow.filter((x) => x.item.id && !inLines.has(String(x.item.id)) && (!q || x.item.name.includes(q)))
+      .map((x) => ({ item: x.item, sub: "רשום אצלו " + x.qty, max: x.qty }));
+    const exact = Array.from(v.items.values()).some((i) => i.name === q);
+    adder = h("div", { class: "card stack-sm picker" },
+      h("label", { class: "search search-sm" }, icon("search", 18),
+        h("input", {
+          type: "search", "data-keep": "batitem", placeholder: isIssue ? "שם פריט (קיים או חדש)" : "חפש פריט שרשום אצלו", value: b.q, "aria-label": "פריט",
+          oninput: (e) => { b.q = e.target.value; render(false); },
+          onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (options.length === 1) batAddLine(options[0].item, null, options[0].max); else if (isIssue && q && !exact) batAddLine(null, q); } },
+        })),
+      isIssue && q && !exact ? h("button", { type: "button", class: "add-row", onclick: () => batAddLine(null, q) }, icon("plus", 18), "הוסף פריט חדש: " + q) : null,
+      options.length ? h("div", { class: "pick-grid" }, options.slice(0, 30).map((o) =>
+        h("button", { type: "button", class: "pick-item", onclick: () => batAddLine(o.item, null, o.max) },
+          h("span", null, o.item.name), h("span", { class: "muted small" }, o.sub)))) : null);
+  }
+
+
+  return h("div", { class: "screen screen-footer" },
+    topbar(isIssue ? "חתמנו מול הגדוד" : "זיכינו מול הגדוד", isIssue ? "ציוד שנכנס לפלוגה" : "ציוד שחוזר לגדוד"),
+    h("main", { class: "stack pad" },
+      h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, isIssue ? "אצל איזה איש מפל״ג?" : "מאיזה איש מפל״ג?"),
+        holders.length || isIssue ? holderChips : h("p", { class: "muted" }, "אף איש מפל״ג לא מחזיק ציוד."),
+        newHolder),
+      h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, rows.length ? "פריטים ברישום (אפשר להקליד כמות)" : (isIssue || b.holderKey ? "הוסף פריטים" : "בחר קודם איש מפל״ג")),
+        rows.length ? h("ul", { class: "list" }, rows) : null,
+        adder),
+      h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, "מספר טופס (לא חובה)"),
+        h("input", { class: "field", type: "text", inputmode: "numeric", "data-keep": "batform", maxlength: "40", placeholder: "לדוגמה 4471", value: b.form, "aria-label": "מספר טופס", oninput: (e) => { b.form = e.target.value; } })),
+      h("p", { class: "note" }, icon("info", 18), h("span", null, isIssue
+        ? "בלי חתימה: זה רישום למעקב. הפריטים נוספים לסה״כ של הפלוגה ונרשמים אצל איש המפל״ג."
+        : "הפריטים יורדים מאיש המפל״ג ומהסה״כ של הפלוגה.")),
+      b.error ? h("p", { class: "error", role: "alert" }, b.error) : null),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl btn-split", "data-batsave": "1", onclick: batSubmit },
+        h("span", null, isIssue ? "שמור רישום" : "שמור זיכוי"),
+        h("span", { class: "badge", "data-batbadge": "1" }))));
+}
+
+/* מעדכן את כפתור השמירה בלי לבנות את המסך מחדש (כדי לא לאבד את המקלדת בזמן הקלדה) */
+function batFooter() {
+  const b = state.bat;
+  const btn = document.querySelector("[data-batsave]");
+  const badge = document.querySelector("[data-batbadge]");
+  if (!b || !btn || !badge) return;
+  const units = b.lines.reduce((n, l) => n + (l.qty || 0), 0);
+  const holderOk = b.holderKey || (b.addingHolder && cleanName(b.newHolder));
+  btn.disabled = !(holderOk && units > 0);
+  badge.textContent = units ? units.toLocaleString("he-IL") + " יח׳ · " + b.lines.filter((l) => l.qty > 0).length + " סוגים" : "";
+  badge.hidden = !units;
+}
+
+async function batSubmit() {
+  const b = state.bat;
+  if (!b) return;
+  const v = batView();
+  const lines = b.lines.filter((l) => l.qty > 0).map((l) => ({ item_id: l.item_id || null, item_name: l.item_name, qty: l.qty }));
+  if (!lines.length) return;
+  let holder_id = null, holder_name = null;
+  if (b.holderKey) {
+    const x = v.holders.get(b.holderKey);
+    if (!x) return;
+    if (x.id) holder_id = x.id; else holder_name = x.name;
+  } else {
+    holder_name = cleanName(b.newHolder);
+    if (!holder_name) { b.error = "חסר שם איש מפל״ג"; render(false); return; }
+  }
+  const op = {
+    client_op_id: newId(), type: "battalion", kind: b.kind, lines, holder_id, holder_name,
+    form_number: cleanName(b.form) || null, client_time: new Date().toISOString(), status: "pending",
+  };
+  await db.putOp(op);
+  state.ops.push(op);
+  state.bat = null;
+  const units = lines.reduce((n, l) => n + l.qty, 0);
+  const holderName = holder_name || v.holders.get(String(holder_id)).name;
+  toast((b.kind === "issue" ? "נרשם: " : "זוכה: ") + units + " יח׳ · " + holderName + (navigator.onLine ? "" : " · יישלח כשתחזור קליטה"));
+  if (navigator.vibrate) navigator.vibrate(20);
+  state.stack = [{ name: "home" }, { name: "battalion", tab: "holders" }];
+  try { history.replaceState({ depth: state.stack.length }, ""); } catch (e) { /* */ }
+  render(true);
+  sync();
+}
+
+function batConfirmVoid(op, holder) {
+  const msg = "לבטל את הרישום (" + (op.kind === "issue" ? "חתמנו" : "זיכינו") + " · " + holder + ")? הביטול נרשם בהיסטוריה.";
+  if (!window.confirm(msg)) return;
+  const local = state.ops.find((o) => o.client_op_id === op.client_op_id);
+  batVoid(op.client_op_id, local);
+}
+
+async function batVoid(clientOpId, local) {
+  if (local && local.status === "pending" && !state.syncing) {
+    local.status = "cancelled";
+    await db.putOp(local);
+    const v = { client_op_id: newId(), type: "battalion_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "saved", local_only: true, synced_at: 0 };
+    await db.putOp(v);
+    state.ops.push(v);
+    toast("הרישום בוטל. הוא לא נשלח לשרת.");
+  } else {
+    const v = { client_op_id: newId(), type: "battalion_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "pending" };
+    await db.putOp(v);
+    state.ops.push(v);
+    toast(navigator.onLine ? "מבטל…" : "הביטול שמור בטלפון ויישלח כשתחזור קליטה.");
+    sync();
+  }
+  render(false);
+}
+
 const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
+  battalion: screenBattalion, batsign: screenBatSign,
 };
 
 /* ---------- מסך כניסה ---------- */

@@ -268,3 +268,9 @@ p { margin: 0; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .wseg-key { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .wseg-free { background: var(--go-soft); border: 1px solid #B7D8C3; }
+
+/* מול הגדוד */
+.field { width: 100%; min-height: 50px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); font-size: 17px; }
+.field:focus, .qty-input:focus { outline: none; border: 2px solid var(--go); }
+.qty-input { width: 72px; height: 44px; text-align: center; font-size: 18px; font-weight: 800; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
+.footer .two .btn { width: 100%; }

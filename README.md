@@ -104,7 +104,15 @@ Reports (part of phase 5, built early):
 - **Excel:** `/api/export/full|shortage|battalion` downloads the same files the bot sends.
 - **Permissions match the bot:** everyone sees the platoon report; warehouse, shortages and Excel are for `full` and `mefaleg`.
 
-Migration for phases 2 and 3: `scripts/migrate_2026_12_04_signoffs.py`. It is also run by `deploy/webapp-setup.sh service`.
+Battalion layer ("מול הגדוד"):
+
+- **Inventory:** what the company has signed for with the battalion, by item or by holder (`mefaleg` person), with totals.
+- **Fast bulk entry:** one record holds many lines (existing item or a new name, typed quantity), one holder (existing or new), and an optional form number. No signature, since this layer is for tracking.
+- **Return and undo:** a return removes items from the holder and the total; undo writes reverse rows and marks the record voided.
+- **Storage:** `battalion_ops` table, `db/battalion.py`; `transactions.battalion_op_id` links history rows. Works offline through the same queue.
+- **Permissions:** `full` and `mefaleg`.
+
+Migrations: `scripts/migrate_2026_12_04_signoffs.py` and `scripts/migrate_2026_12_04_battalion.py`. Both are run by `deploy/webapp-setup.sh service`.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.
 

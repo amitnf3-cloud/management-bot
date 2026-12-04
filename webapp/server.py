@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth, signoffs
+from db import app_auth, battalion, signoffs
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -82,6 +82,10 @@ def _can_sign_soldiers(user: dict) -> bool:
     return user["access_level"] == "full"
 
 
+def _can_edit(user: dict) -> bool:
+    return user["access_level"] in ("full", "mefaleg")
+
+
 def _public_user(user: dict) -> dict:
     level = user["access_level"]
     return {
@@ -129,9 +133,15 @@ class SignoffItem(BaseModel):
     qty: int = Field(ge=1, le=999)
 
 
+class BattalionLine(BaseModel):
+    item_id: Optional[int] = None
+    item_name: Optional[str] = Field(default=None, max_length=80)
+    qty: int = Field(ge=1, le=99999)
+
+
 class Op(BaseModel):
     client_op_id: str = Field(min_length=8, max_length=64)
-    type: Literal["issue", "void"]
+    type: Literal["issue", "void", "battalion", "battalion_void"]
     client_time: Optional[datetime] = None
     # issue
     soldier_id: Optional[int] = None
@@ -139,8 +149,14 @@ class Op(BaseModel):
     method: Optional[Literal["signature", "digits"]] = None
     signature: Optional[str] = Field(default=None, max_length=40000)
     digits: Optional[str] = Field(default=None, max_length=4)
-    # void
+    # void / battalion_void
     target_client_op_id: Optional[str] = Field(default=None, max_length=64)
+    # battalion
+    kind: Optional[Literal["issue", "return"]] = None
+    lines: Optional[List[BattalionLine]] = Field(default=None, max_length=200)
+    holder_id: Optional[int] = None
+    holder_name: Optional[str] = Field(default=None, max_length=80)
+    form_number: Optional[str] = Field(default=None, max_length=40)
 
 
 class OpsBody(BaseModel):
@@ -190,13 +206,28 @@ def logout(request: Request, response: Response):
 def snapshot(request: Request):
     user = _require_user(request)
     data = signoffs.get_snapshot(user["telegram_id"], include_last4=_can_sign_soldiers(user),
-                                 include_stock=user["access_level"] in ("full", "mefaleg"))
+                                 include_stock=_can_edit(user))
+    if _can_edit(user):
+        data["battalion"] = battalion.get_battalion_snapshot(user["telegram_id"])
     data["me"] = _public_user(user)
     return data
 
 
 def _run_op(op: Op, user: dict) -> dict:
     name = user.get("display_name") or "אפליקציה"
+    if op.type in ("battalion", "battalion_void"):
+        if not _can_edit(user):
+            raise signoffs.SignoffError("אין לך הרשאה לרישום מול הגדוד")
+        if op.type == "battalion_void":
+            if not op.target_client_op_id:
+                raise signoffs.SignoffError("חסר רישום לביטול")
+            return battalion.void(op.target_client_op_id, op.client_op_id, user["telegram_id"], name)
+        if not op.kind or not op.lines:
+            raise signoffs.SignoffError("רישום חסר")
+        return battalion.record(op.client_op_id, op.kind, [ln.model_dump() for ln in op.lines], op.holder_id,
+                                op.holder_name, op.form_number, user["telegram_id"], name, op.client_time)
+    if not _can_sign_soldiers(user):
+        raise signoffs.SignoffError("רק הרשאה מלאה יכולה להחתים חיילים")
     if op.type == "issue":
         if op.soldier_id is None or not op.items or not op.method:
             raise signoffs.SignoffError("טופס חסר")
@@ -215,7 +246,7 @@ def run_ops(body: OpsBody, request: Request):
     saved / duplicate: נשמרה (או כבר נשמרה קודם). rejected: לא תקינה, לא לשלוח שוב.
     retry: תקלה זמנית בשרת, הטלפון ינסה שוב, והפעולות שאחריה מחכות."""
     user = _require_user(request)
-    if not _can_sign_soldiers(user):
+    if not _can_edit(user):
         raise HTTPException(status_code=403, detail="no_permission")
     results = []
     for op in body.ops:
@@ -243,7 +274,7 @@ EXPORTS = {
 def export(kind: str, request: Request):
     """אותם קבצי אקסל שהבוט שולח, יורדים ישירות לטלפון או למחשב."""
     user = _require_user(request)
-    if user["access_level"] not in ("full", "mefaleg"):
+    if not _can_edit(user):
         raise HTTPException(status_code=403, detail="no_permission")
     if kind not in EXPORTS:
         raise HTTPException(status_code=404, detail="unknown_report")
