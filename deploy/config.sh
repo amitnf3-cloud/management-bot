@@ -6,9 +6,10 @@
 BRANCH="main"
 
 # systemd services to restart after each update, separated by spaces.
-# When a second process is added (for example a web server for a Telegram
-# mini app), add its service name here and add its unit file to deploy/systemd/.
-SERVICES="tzanchanim-bot"
+# A service listed here must already be installed on the server, otherwise
+# every update rolls back. management-webapp is installed once with
+# "deploy/webapp-setup.sh service". Caddy is not listed: it needs no restart.
+SERVICES="tzanchanim-bot management-webapp"
 
 # Seconds to wait after a restart before checking that the services stayed up.
 HEALTH_WAIT=20
