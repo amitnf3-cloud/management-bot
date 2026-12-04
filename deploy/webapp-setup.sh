@@ -41,7 +41,7 @@ install_service() {
   sudo systemctl daemon-reload
   sudo systemctl enable --now management-webapp
   sleep 3
-  if curl -fsS http://127.0.0.1:8080/api/health >/dev/null; then
+  if curl -fsS --max-time 10 http://127.0.0.1:8080/api/health >/dev/null; then
     echo "OK: the web app answers on this server."
   else
     echo "The web app did not answer. Logs:" >&2
@@ -88,25 +88,48 @@ install_caddy() {
   sudo systemctl restart caddy
   echo "== Waiting for the HTTPS certificate"
   for _ in $(seq 1 20); do
-    if curl -fsS "https://$domain/api/health" >/dev/null 2>&1; then
+    if curl -fsS --connect-timeout 5 --max-time 10 "https://$domain/api/health" >/dev/null 2>&1; then
       echo "OK: https://$domain is up."
       return 0
     fi
     sleep 3
   done
-  echo "No answer from https://$domain yet. Check the domain and ports 80/443. Logs:" >&2
-  sudo journalctl -u caddy -n 30 --no-pager >&2
+  echo "No answer from https://$domain yet. Caddy keeps trying in the background." >&2
+  diagnose "$domain"
+  echo "Last Caddy log lines:" >&2
+  sudo journalctl -u caddy -n 15 --no-pager >&2
   exit 1
+}
+
+# Explains the usual reasons the HTTPS address does not answer.
+diagnose() {
+  local domain="$1" token public resolved
+  token="$(curl -fsS --max-time 3 -X PUT http://169.254.169.254/latest/api/token \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)"
+  public="$(curl -fsS --max-time 3 -H "X-aws-ec2-metadata-token: $token" \
+    http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null || true)"
+  resolved="$(getent ahostsv4 "$domain" 2>/dev/null | awk 'NR==1{print $1}')"
+  echo "  This server's public address: ${public:-unknown}" >&2
+  echo "  $domain points to: ${resolved:-nothing}" >&2
+  if [[ -n "$public" && "$resolved" != "$public" ]]; then
+    echo "  PROBLEM: the name does not point to this server (check the Elastic IP / DNS record)." >&2
+  elif ! curl -sS --connect-timeout 5 --max-time 8 -o /dev/null "http://$domain/" 2>/dev/null; then
+    echo "  PROBLEM: port 80 does not answer from outside. Open ports 80 and 443 in the EC2 security group." >&2
+  fi
 }
 
 status() {
   systemctl --no-pager status management-webapp caddy 2>/dev/null | grep -E '●|Active:' || true
   echo
-  curl -fsS http://127.0.0.1:8080/api/health && echo "  <- local"
+  curl -fsS --max-time 10 http://127.0.0.1:8080/api/health && echo "  <- local"
   local domain
   domain="$(sudo awk 'NR==1{print $1}' /etc/caddy/Caddyfile 2>/dev/null || true)"
   if [[ -n "$domain" ]]; then
-    curl -fsS "https://$domain/api/health" && echo "  <- https://$domain"
+    if curl -fsS --connect-timeout 5 --max-time 10 "https://$domain/api/health"; then
+      echo "  <- https://$domain"
+    else
+      diagnose "$domain"
+    fi
   fi
 }
 
