@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth, battalion, signoffs
+from db import app_auth, battalion, signoffs, soldiers_admin
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -261,6 +261,47 @@ def run_ops(body: OpsBody, request: Request):
         res["client_op_id"] = op.client_op_id
         results.append(res)
     return {"results": results}
+
+
+class SoldierIn(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=80)
+    platoon_id: Optional[int] = None
+    personal_number: Optional[str] = Field(default=None, max_length=20)
+
+
+def _admin(request: Request) -> dict:
+    user = _require_user(request)
+    if not _can_edit(user):
+        raise HTTPException(status_code=403, detail="no_permission")
+    return user
+
+
+def _admin_call(fn, *args):
+    try:
+        return fn(*args)
+    except signoffs.SignoffError as e:
+        return JSONResponse({"error": str(e)}, status_code=422)
+
+
+@app.post("/api/soldiers")
+def soldier_add(body: SoldierIn, request: Request):
+    """ניהול חיילים דורש קליטה: פעולה נדירה, וחשוב שכל המכשירים יראו אותה מיד."""
+    _admin(request)
+    if not body.name or not body.platoon_id:
+        return JSONResponse({"error": "חסר שם או מחלקה"}, status_code=422)
+    return _admin_call(soldiers_admin.add, body.name, body.platoon_id, body.personal_number)
+
+
+@app.post("/api/soldiers/{soldier_id}")
+def soldier_update(soldier_id: int, body: SoldierIn, request: Request):
+    _admin(request)
+    return _admin_call(soldiers_admin.update, soldier_id, body.name, body.platoon_id, body.personal_number)
+
+
+@app.post("/api/soldiers/{soldier_id}/remove")
+def soldier_remove(soldier_id: int, request: Request):
+    user = _admin(request)
+    return _admin_call(soldiers_admin.remove, soldier_id, user["telegram_id"], user.get("display_name") or "משתמש")
 
 
 EXPORTS = {

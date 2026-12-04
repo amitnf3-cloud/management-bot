@@ -112,6 +112,11 @@ Battalion layer ("מול הגדוד"):
 - **Storage:** `battalion_ops` table, `db/battalion.py`; `transactions.battalion_op_id` links history rows. Works offline through the same queue.
 - **Permissions:** `full` and `mefaleg`.
 
+Side menu and soldier management:
+
+- **Side menu** (☰ on every main screen): home, issue, all reports, battalion, soldier management, sign out.
+- **Soldier management** (`full` and `mefaleg`, like the bot): add a soldier, edit the name or personal number, move to another platoon (equipment stays on the soldier), and remove. Removing returns the soldier's equipment to the warehouse and records it in the history, the same as the bot. These actions need network. `db/soldiers_admin.py`, `/api/soldiers`.
+
 Migrations: `scripts/migrate_2026_12_04_signoffs.py` and `scripts/migrate_2026_12_04_battalion.py`. Both are run by `deploy/webapp-setup.sh service`.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.

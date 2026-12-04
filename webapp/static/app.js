@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.5.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -44,6 +44,8 @@ const ICONS = {
   box: ["M3 8l9-5 9 5v12H3z", "M3 8h18M9 20v-6h6v6"],
   person: ["C12,8,4", "M4 21c0-4 4-6 8-6s8 2 8 6"],
   file: ["M6 3h9l4 4v14H6z", "M14 3v5h5", "M9 13h6M9 17h6"],
+  menu: ["M4 6h16M4 12h16M4 18h16"],
+  x: ["M6 6l12 12M18 6L6 18"],
 };
 function icon(name, size = 22, cls = "") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -331,7 +333,8 @@ function topbar(title, sub, opts) {
       h("div", { class: "bar-titles" },
         sub ? h("span", { class: "bar-sub" }, sub) : null,
         h("h1", { class: "bar-title" }, title)),
-      opts.right || null),
+      opts.right || null,
+      opts.noMenu ? null : menuBtn()),
     opts.below || null);
 }
 
@@ -348,7 +351,8 @@ function screenHome() {
   return h("div", { class: "screen" },
     h("header", { class: "home-head" },
       h("div", { class: "bar-row" },
-        h("div", { class: "stack-xs" },
+        menuBtn(),
+        h("div", { class: "stack-xs grow" },
           h("span", { class: "bar-sub" }, u.level_label),
           h("span", { class: "home-hello" }, "שלום, " + u.name)),
         netPill("dark")),
@@ -581,7 +585,7 @@ function screenIssue(scr) {
   }
 
   return h("div", { class: "screen screen-footer" },
-    topbar("מה יוצא ל" + first + "?", "החתמה · שלב 2 מתוך 3"),
+    topbar("מה יוצא ל" + first + "?", "החתמה · שלב 2 מתוך 3", { noMenu: true }),
     h("main", { class: "stack pad" },
       state.snap.kits.length ? h("section", { class: "stack-sm" },
         h("h2", { class: "sec small" }, "ערכות בנגיעה אחת"),
@@ -1405,7 +1409,7 @@ function screenBatSign() {
 
 
   return h("div", { class: "screen screen-footer" },
-    topbar(isIssue ? "חתמנו מול הגדוד" : "זיכינו מול הגדוד", isIssue ? "ציוד שנכנס לפלוגה" : "ציוד שחוזר לגדוד"),
+    topbar(isIssue ? "חתמנו מול הגדוד" : "זיכינו מול הגדוד", isIssue ? "ציוד שנכנס לפלוגה" : "ציוד שחוזר לגדוד", { noMenu: true }),
     h("main", { class: "stack pad" },
       h("section", { class: "stack-sm" },
         h("h2", { class: "sec small" }, isIssue ? "אצל איזה איש מפל״ג?" : "מאיזה איש מפל״ג?"),
@@ -1498,10 +1502,187 @@ async function batVoid(clientOpId, local) {
   render(false);
 }
 
+/* ===================== תפריט צד ===================== */
+function menuBtn() {
+  return h("button", { type: "button", class: "icon-btn", "aria-label": "תפריט", "aria-haspopup": "dialog", onclick: openMenu }, icon("menu"));
+}
+
+function closeMenu() {
+  const el = document.querySelector(".drawer-wrap");
+  if (el) el.remove();
+}
+
+function openMenu() {
+  closeMenu();
+  const u = state.user;
+  const stock = state.snap.has_stock;
+  const now = current().name;
+  const nav = (ic, label, screen, params, sub) => {
+    const on = now === screen && (!params || !params.onlyEmpty || current().onlyEmpty);
+    return h("button", {
+      type: "button", class: "drawer-item" + (sub ? " drawer-sub" : "") + (on ? " drawer-on" : ""), "aria-current": on ? "page" : null,
+      onclick: () => { closeMenu(); resetTo(screen, params); },
+    }, ic ? icon(ic, 22) : h("span", { class: "drawer-dot", "aria-hidden": "true" }), h("span", null, label));
+  };
+  const panel = h("nav", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "תפריט" },
+    h("div", { class: "drawer-head" },
+      h("span", { class: "avatar" }, initials(u.name)),
+      h("span", { class: "stack-xs grow" }, h("b", null, u.name), h("span", { class: "bar-sub" }, u.level_label)),
+      h("button", { type: "button", class: "icon-btn", "aria-label": "סגור תפריט", onclick: closeMenu }, icon("x"))),
+    h("div", { class: "drawer-body" },
+      nav("box", "בית", "home"),
+      u.can_sign_soldiers ? nav("down", "החתמה", "pick", { mode: "issue" }) : nav("search", "חיפוש חייל", "pick", { mode: "view" }),
+      h("span", { class: "drawer-sec" }, "דוחות"),
+      nav("chart", "כל הדוחות", "reports"),
+      nav(null, "דוח מחלקה", "platoon", {}, true),
+      nav(null, "טרם חתמו", "platoon", { onlyEmpty: true }, true),
+      stock ? nav(null, "מצב מחסן", "warehouse", null, true) : null,
+      stock ? nav(null, "דוח חוסרים", "shortages", null, true) : null,
+      batData() || u.can_edit ? h("span", { class: "drawer-sec" }, "ניהול") : null,
+      batData() ? nav("file", "מול הגדוד", "battalion") : null,
+      u.can_edit ? nav("people", "ניהול חיילים", "soldiers") : null),
+    h("div", { class: "drawer-foot" },
+      h("button", { type: "button", class: "btn-link", onclick: () => { closeMenu(); logout(); } }, "התנתק מהמכשיר הזה"),
+      h("span", { class: "muted small" }, "גרסה " + APP_VERSION)));
+  const wrap = h("div", { class: "drawer-wrap", onclick: (e) => { if (e.target === wrap) closeMenu(); } }, panel);
+  $("app").appendChild(wrap);
+  const first = panel.querySelector(".drawer-on") || panel.querySelector(".drawer-item");
+  if (first) first.focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+window.addEventListener("popstate", closeMenu);
+
+/* ===================== ניהול חיילים ===================== */
+function screenSoldiers(scr) {
+  if (!state.user.can_edit) return screenHome();
+  scr.q = scr.q || "";
+  if (scr.platoon === undefined) scr.platoon = 0;
+  const q = scr.q.trim();
+  const all = state.snap.soldiers;
+  const shown = all.filter((s) => (!scr.platoon || s.platoon_id === scr.platoon) && (!q || s.name.includes(q)))
+    .sort((a, b) => a.name.localeCompare(b.name, "he"));
+  const count = (pid) => all.filter((s) => s.platoon_id === pid).length;
+
+  const chips = h("div", { class: "chips chips-scroll", role: "group", "aria-label": "סינון לפי מחלקה" },
+    [{ id: 0, name: "הכל" }].concat(state.snap.platoons).map((p) => h("button", {
+      type: "button", class: "chip" + (scr.platoon === p.id ? " chip-on" : ""), "aria-pressed": scr.platoon === p.id ? "true" : "false",
+      onclick: () => { scr.platoon = p.id; render(false); },
+    }, (p.id ? shortPlatoon(p.name) : p.name) + " · " + (p.id ? count(p.id) : all.length))));
+
+  return h("div", { class: "screen screen-footer" },
+    topbar("ניהול חיילים", all.length + " חיילים פעילים", {
+      below: h("div", { class: "stack-sm" },
+        h("label", { class: "search search-sm" }, icon("search", 18),
+          h("input", { type: "search", "data-keep": "sq", placeholder: "חפש חייל", value: scr.q, "aria-label": "חיפוש חייל", oninput: (e) => { scr.q = e.target.value; render(false); } })),
+        chips),
+    }),
+    h("main", { class: "stack-sm pad" },
+      shown.length ? h("ul", { class: "list" }, shown.map((s) => {
+        const held = holdingsOf(s.id);
+        return h("li", null, h("button", { type: "button", class: "row report-row", onclick: () => go("soldieredit", { id: s.id }) },
+          h("span", { class: "avatar" }, initials(s.name)),
+          h("span", { class: "row-main" },
+            h("span", { class: "row-title" }, s.name),
+            h("span", { class: "row-sub" }, platoonName(s.platoon_id) + (held.length ? " · חתום על " + held.length + " סוגים" : ""))),
+          icon("chev", 20, "chev")));
+      })) : h("p", { class: "card muted center" }, q ? "לא נמצא חייל בשם הזה." : "אין חיילים במחלקה."),
+      navigator.onLine ? null : h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, "בלי קליטה: אפשר לראות, אבל הוספה, עריכה והסרה דורשות קליטה."))),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: () => go("soldieredit", { id: 0, platoon: scr.platoon || 0 }) }, icon("plus", 20), "הוסף חייל")));
+}
+
+function screenSoldierEdit(scr) {
+  if (!state.user.can_edit) return screenHome();
+  const isNew = !scr.id;
+  const s = isNew ? null : soldierById(scr.id);
+  if (!isNew && !s) return h("div", { class: "screen" }, topbar("החייל לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר מהמערכת."));
+  if (!scr.form) scr.form = { name: s ? s.name : "", platoon: s ? s.platoon_id : (scr.platoon || 0), pn: "", error: "", busy: false };
+  const f = scr.form;
+  const held = s ? holdingsOf(s.id) : [];
+  const online = navigator.onLine;
+
+  return h("div", { class: "screen screen-footer" },
+    topbar(isNew ? "חייל חדש" : "עריכת חייל", isNew ? "ניהול חיילים" : s.name),
+    h("main", { class: "stack pad" },
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "שם מלא"),
+        h("input", { class: "field", type: "text", "data-keep": "sname", maxlength: "80", autocomplete: "off", value: f.name, placeholder: "שם פרטי ומשפחה", oninput: (e) => { f.name = e.target.value; } })),
+      h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, isNew ? "מחלקה" : "מחלקה (לחיצה מעבירה אותו)"),
+        h("div", { class: "chips", role: "group", "aria-label": "בחירת מחלקה" }, state.snap.platoons.map((p) => h("button", {
+          type: "button", class: "chip" + (f.platoon === p.id ? " chip-on" : ""), "aria-pressed": f.platoon === p.id ? "true" : "false",
+          onclick: () => { f.platoon = p.id; render(false); },
+        }, p.name)))),
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "מספר אישי (לא חובה)"),
+        h("input", {
+          class: "field", type: "text", inputmode: "numeric", "data-keep": "spn", maxlength: "12", autocomplete: "off", value: f.pn,
+          placeholder: s && s.last4 ? "שמור, מסתיים ב־" + s.last4 + ". השאר ריק כדי לא לשנות" : "מאפשר אישור ב־4 ספרות עם בדיקה", oninput: (e) => { f.pn = e.target.value; },
+        })),
+      !isNew && held.length ? h("section", { class: "card stack-sm" },
+        h("h2", { class: "sec small" }, "חתום כרגע על"),
+        h("div", { class: "chips" }, held.map((x) => h("span", { class: "ichip" }, x.name + " " + x.qty))),
+        h("span", { class: "muted small" }, "בהעברת מחלקה הציוד נשאר רשום עליו.")) : null,
+      f.error ? h("p", { class: "error", role: "alert" }, f.error) : null,
+      online ? null : h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, "צריך קליטה כדי לשמור.")),
+      !isNew ? h("button", { type: "button", class: "btn btn-danger", disabled: online && !f.busy ? null : true, onclick: () => soldierRemove(s, held) },
+        "הסר את " + s.name.split(" ")[0] + " מהמערכת") : null),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && !f.busy ? null : true, onclick: () => soldierSave(scr, s) },
+        icon("check", 20), f.busy ? "שומר…" : (isNew ? "הוסף חייל" : "שמור שינויים"))));
+}
+
+async function soldierCall(path, body, scr) {
+  if (scr) { scr.form.busy = true; scr.form.error = ""; render(false); }
+  try {
+    const { status, data } = await api(path, body);
+    if (status === 401) { needLogin(); return null; }
+    if (status === 200) return data;
+    const msg = status === 403 ? "אין לך הרשאה לנהל חיילים." : (data.error || "השמירה נכשלה. נסה שוב.");
+    if (scr) scr.form.error = msg; else toast(msg);
+  } catch (e) {
+    const msg = "אין חיבור לשרת. נסה שוב כשיש קליטה.";
+    if (scr) scr.form.error = msg; else toast(msg);
+  } finally {
+    if (scr) scr.form.busy = false;
+  }
+  render(false);
+  return null;
+}
+
+async function soldierSave(scr, s) {
+  const f = scr.form;
+  const name = cleanName(f.name);
+  if (name.length < 2) { f.error = "חסר שם"; render(false); return; }
+  if (!f.platoon) { f.error = "בחר מחלקה"; render(false); return; }
+  const pn = f.pn.replace(/\D/g, "");
+  if (pn && (pn.length < 4 || pn.length > 12)) { f.error = "מספר אישי לא תקין"; render(false); return; }
+  let res;
+  if (!s) res = await soldierCall("/api/soldiers", { name, platoon_id: f.platoon, personal_number: pn || null }, scr);
+  else res = await soldierCall("/api/soldiers/" + s.id, { name: name !== s.name ? name : null, platoon_id: f.platoon !== s.platoon_id ? f.platoon : null, personal_number: pn || null }, scr);
+  if (!res) return;
+  await loadSnapshot();
+  if (!s) toast(name + " נוסף ל" + platoonName(f.platoon));
+  else if (f.platoon !== s.platoon_id) toast(name + " עבר ל" + platoonName(f.platoon));
+  else toast("נשמר");
+  back();
+}
+
+async function soldierRemove(s, held) {
+  const units = held.reduce((n, x) => n + x.qty, 0);
+  const msg = "להסיר את " + s.name + " מהמערכת?" + (units ? "\nהוא חתום על " + units + " יחידות. הן יחזרו למחסן (נרשם בהיסטוריה)." : "");
+  if (!window.confirm(msg)) return;
+  const res = await soldierCall("/api/soldiers/" + s.id + "/remove", {}, current());
+  if (!res) return;
+  await loadSnapshot();
+  toast(s.name + " הוסר" + (res.returned_units ? ". " + res.returned_units + " יחידות חזרו למחסן" : ""));
+  back();
+}
+
 const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
-  battalion: screenBattalion, batsign: screenBatSign,
+  battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit,
 };
 
 /* ---------- מסך כניסה ---------- */
