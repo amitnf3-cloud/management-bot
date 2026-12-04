@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth, battalion, signoffs, soldiers_admin
+from db import app_auth, battalion, signoffs, soldiers_admin, stock
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -302,6 +302,40 @@ def soldier_update(soldier_id: int, body: SoldierIn, request: Request):
 def soldier_remove(soldier_id: int, request: Request):
     user = _admin(request)
     return _admin_call(soldiers_admin.remove, soldier_id, user["telegram_id"], user.get("display_name") or "משתמש")
+
+
+class StockIn(BaseModel):
+    mode: Literal["add", "set"] = "add"
+    qty: int = Field(ge=0, le=100000)
+    note: Optional[str] = Field(default=None, max_length=120)
+
+
+class StockNew(BaseModel):
+    name: str = Field(max_length=80)
+    qty: int = Field(ge=0, le=100000)
+    note: Optional[str] = Field(default=None, max_length=120)
+
+
+def _user_name(user: dict) -> str:
+    return user.get("display_name") or "משתמש"
+
+
+@app.post("/api/stock")
+def stock_new(body: StockNew, request: Request):
+    user = _admin(request)
+    return _admin_call(stock.create, body.name, body.qty, body.note, user["telegram_id"], _user_name(user))
+
+
+@app.post("/api/stock/{item_id}")
+def stock_adjust(item_id: int, body: StockIn, request: Request):
+    user = _admin(request)
+    return _admin_call(stock.adjust, item_id, body.mode, body.qty, body.note, user["telegram_id"], _user_name(user))
+
+
+@app.get("/api/stock/{item_id}/log")
+def stock_log(item_id: int, request: Request):
+    _admin(request)
+    return {"log": stock.history(item_id)}
 
 
 EXPORTS = {

@@ -292,3 +292,11 @@ p { margin: 0; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes slide-in { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .drawer-wrap, .drawer { animation: none; } }
+
+/* עדכון מלאי */
+.wrow-btn { cursor: pointer; }
+.wrow-btn:hover, .wrow-btn:focus-visible { background: var(--brand-soft); outline: none; }
+.stats-light { padding: 0; }
+.stats-light .stat { background: var(--surface); border: 1px solid var(--line); }
+.stats-light .stat span { color: var(--muted); }
+.field-big { min-height: 60px; font-size: 26px; font-weight: 800; text-align: center; }
