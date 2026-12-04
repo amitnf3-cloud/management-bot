@@ -1,5 +1,5 @@
 """
-שרת אפליקציית ההחתמות (שלב ראשון).
+שרת אפליקציית ההחתמות.
 
 מגיש את דפי האפליקציה ואת ממשק הנתונים שלה. רץ על השרת לצד הבוט, מאחורי
 שרת הצפנה (Caddy) שמקבל את הבקשות מבחוץ. הפעלה מקומית:
@@ -12,7 +12,8 @@ import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+import logging
+from typing import List, Literal, Optional
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -21,7 +22,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth
+from db import app_auth, signoffs
+
+log = logging.getLogger("webapp")
 
 STATIC_DIR = Path(__file__).parent / "static"
 COOKIE_NAME = "sid"
@@ -69,6 +72,11 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _can_sign_soldiers(user: dict) -> bool:
+    # השכבה הרגישה (החתמת חיילים) רק להרשאה מלאה. מפל״ג עובד מול הגדוד (החלטה 4 בתוכנית).
+    return user["access_level"] == "full"
+
+
 def _public_user(user: dict) -> dict:
     level = user["access_level"]
     return {
@@ -76,6 +84,7 @@ def _public_user(user: dict) -> dict:
         "level": level,
         "level_label": LEVEL_LABELS.get(level, level),
         "can_edit": level in ("full", "mefaleg"),
+        "can_sign_soldiers": _can_sign_soldiers({"access_level": level}),
     }
 
 
@@ -110,10 +119,27 @@ class LoginBody(BaseModel):
     code: str = Field(min_length=1, max_length=12)
 
 
-class TestOpBody(BaseModel):
+class SignoffItem(BaseModel):
+    id: int
+    qty: int = Field(ge=1, le=999)
+
+
+class Op(BaseModel):
     client_op_id: str = Field(min_length=8, max_length=64)
-    note: Optional[str] = Field(default=None, max_length=200)
+    type: Literal["issue", "void"]
     client_time: Optional[datetime] = None
+    # issue
+    soldier_id: Optional[int] = None
+    items: Optional[List[SignoffItem]] = Field(default=None, max_length=60)
+    method: Optional[Literal["signature", "digits"]] = None
+    signature: Optional[str] = Field(default=None, max_length=40000)
+    digits: Optional[str] = Field(default=None, max_length=4)
+    # void
+    target_client_op_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class OpsBody(BaseModel):
+    ops: List[Op] = Field(max_length=50)
 
 
 @app.get("/api/health")
@@ -155,11 +181,49 @@ def logout(request: Request, response: Response):
     return {"ok": True}
 
 
-@app.post("/api/test-ops")
-def test_op(body: TestOpBody, request: Request):
+@app.get("/api/snapshot")
+def snapshot(request: Request):
     user = _require_user(request)
-    created = app_auth.record_test_op(body.client_op_id, user["telegram_id"], body.note, body.client_time)
-    return {"status": "saved" if created else "duplicate"}
+    data = signoffs.get_snapshot(user["telegram_id"], include_last4=_can_sign_soldiers(user))
+    data["me"] = _public_user(user)
+    return data
+
+
+def _run_op(op: Op, user: dict) -> dict:
+    name = user.get("display_name") or "אפליקציה"
+    if op.type == "issue":
+        if op.soldier_id is None or not op.items or not op.method:
+            raise signoffs.SignoffError("טופס חסר")
+        return signoffs.create_issue_signoff(
+            op.client_op_id, op.soldier_id, [i.model_dump() for i in op.items], op.method,
+            op.signature, op.digits, user["telegram_id"], name, op.client_time,
+        )
+    if not op.target_client_op_id:
+        raise signoffs.SignoffError("חסר טופס לביטול")
+    return signoffs.void_signoff(op.target_client_op_id, op.client_op_id, user["telegram_id"], name)
+
+
+@app.post("/api/ops")
+def run_ops(body: OpsBody, request: Request):
+    """מקבל פעולות מהתור של הטלפון, לפי הסדר. כל פעולה נשמרת בנפרד.
+    saved / duplicate: נשמרה (או כבר נשמרה קודם). rejected: לא תקינה, לא לשלוח שוב.
+    retry: תקלה זמנית בשרת, הטלפון ינסה שוב, והפעולות שאחריה מחכות."""
+    user = _require_user(request)
+    if not _can_sign_soldiers(user):
+        raise HTTPException(status_code=403, detail="no_permission")
+    results = []
+    for op in body.ops:
+        try:
+            res = _run_op(op, user)
+        except signoffs.SignoffError as e:
+            res = {"status": "rejected", "error": str(e)}
+        except Exception:
+            log.exception("op %s failed", op.client_op_id)
+            results.append({"client_op_id": op.client_op_id, "status": "retry"})
+            break
+        res["client_op_id"] = op.client_op_id
+        results.append(res)
+    return {"results": results}
 
 
 @app.exception_handler(HTTPException)
