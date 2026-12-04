@@ -98,6 +98,12 @@ Phases 2 and 3 add issuing equipment to soldiers:
 - **Permissions:** only `full` users can sign soldiers in the app. Other levels can search and view.
 - Kits and the items that ask for a quantity live in `db/catalog.py`, shared with the bot.
 
+Reports (part of phase 5, built early):
+
+- **Screens:** a reports hub, platoon report (who holds what, filter for soldiers who haven't signed), warehouse status (issued, missing, in stock, low-stock first) and shortage report. All work offline from the saved data.
+- **Excel:** `/api/export/full|shortage|battalion` downloads the same files the bot sends.
+- **Permissions match the bot:** everyone sees the platoon report; warehouse, shortages and Excel are for `full` and `mefaleg`.
+
 Migration for phases 2 and 3: `scripts/migrate_2026_12_04_signoffs.py`. It is also run by `deploy/webapp-setup.sh service`.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.

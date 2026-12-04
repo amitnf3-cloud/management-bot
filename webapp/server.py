@@ -13,16 +13,21 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 import logging
+import shutil
+import tempfile
+from urllib.parse import quote
 from typing import List, Literal, Optional
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from db import app_auth, signoffs
+from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
 
@@ -184,7 +189,8 @@ def logout(request: Request, response: Response):
 @app.get("/api/snapshot")
 def snapshot(request: Request):
     user = _require_user(request)
-    data = signoffs.get_snapshot(user["telegram_id"], include_last4=_can_sign_soldiers(user))
+    data = signoffs.get_snapshot(user["telegram_id"], include_last4=_can_sign_soldiers(user),
+                                 include_stock=user["access_level"] in ("full", "mefaleg"))
     data["me"] = _public_user(user)
     return data
 
@@ -224,6 +230,37 @@ def run_ops(body: OpsBody, request: Request):
         res["client_op_id"] = op.client_op_id
         results.append(res)
     return {"results": results}
+
+
+EXPORTS = {
+    "full": ("דוח_ציוד_מלא.xlsx", build_full_report),
+    "shortage": ("דוח_חוסרים.xlsx", build_shortage_report),
+    "battalion": ("ציוד_מול_הגדוד.xlsx", build_battalion_inventory_report),
+}
+
+
+@app.get("/api/export/{kind}")
+def export(kind: str, request: Request):
+    """אותם קבצי אקסל שהבוט שולח, יורדים ישירות לטלפון או למחשב."""
+    user = _require_user(request)
+    if user["access_level"] not in ("full", "mefaleg"):
+        raise HTTPException(status_code=403, detail="no_permission")
+    if kind not in EXPORTS:
+        raise HTTPException(status_code=404, detail="unknown_report")
+    filename, build = EXPORTS[kind]
+    tmp_dir = tempfile.mkdtemp(prefix="export-")
+    path = str(Path(tmp_dir) / "report.xlsx")
+    try:
+        build(path)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=report.xlsx; filename*=UTF-8''" + quote(filename)},
+        background=BackgroundTask(shutil.rmtree, tmp_dir, ignore_errors=True),
+    )
 
 
 @app.exception_handler(HTTPException)

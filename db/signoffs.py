@@ -29,7 +29,8 @@ def _last4(personal_number: Optional[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # תמונת מצב לטלפון: כל מה שצריך כדי לעבוד בלי קליטה
 # ---------------------------------------------------------------------------
-def get_snapshot(telegram_id: str, include_last4: bool) -> dict:
+def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = False) -> dict:
+    """include_stock: מלאי וחוסרים לדוחות, רק למי שרואה אותם גם בבוט."""
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -63,6 +64,8 @@ def get_snapshot(telegram_id: str, include_last4: bool) -> dict:
                 "ask_qty": r["name"] in QTY_ITEMS,
                 "available": int(r["total_quantity"]) - int(r["issued"]) - int(r["missing"]),
             }
+            if include_stock:
+                item.update(total=int(r["total_quantity"]), issued=int(r["issued"]), missing=int(r["missing"]))
             items.append(item)
             by_name[r["name"]] = item["id"]
 
@@ -95,6 +98,16 @@ def get_snapshot(telegram_id: str, include_last4: bool) -> dict:
         )
         last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() for r in cur.fetchall()}
 
+        shortages = []
+        if include_stock:
+            cur.execute(
+                """SELECT sh.soldier_id, sh.equipment_type_id, SUM(sh.quantity) AS qty
+                   FROM shortages sh JOIN soldiers s ON s.id = sh.soldier_id
+                   WHERE s.is_active = 1 GROUP BY sh.soldier_id, sh.equipment_type_id"""
+            )
+            shortages = [{"soldier_id": r["soldier_id"], "item_id": r["equipment_type_id"], "qty": int(r["qty"])}
+                         for r in cur.fetchall()]
+
         return {
             "server_time": datetime.utcnow().isoformat() + "Z",
             "platoons": platoons,
@@ -105,6 +118,8 @@ def get_snapshot(telegram_id: str, include_last4: bool) -> dict:
             "recent_soldiers": recent_soldiers,
             "last_signoff": last_signoff,
             "my_signoffs": _my_signoffs(cur, telegram_id),
+            "shortages": shortages,
+            "has_stock": include_stock,
         }
     finally:
         conn.close()

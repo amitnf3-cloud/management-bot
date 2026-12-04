@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -39,6 +39,11 @@ const ICONS = {
   wifi: ["M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0", "M12 19v.5"],
   info: ["C12,12,9", "M12 11v6M12 7.5v.5"],
   warn: ["M12 3l10 18H2z", "M12 10v5M12 18v.5"],
+  chart: ["M5 20V10M12 20V4M19 20v-7"],
+  people: ["C9,8,3.5", "C17,9,2.5", "M3 20c0-3.5 2.7-5.5 6-5.5s6 2 6 5.5M15 14.5c3 0 6 1.5 6 5"],
+  box: ["M3 8l9-5 9 5v12H3z", "M3 8h18M9 20v-6h6v6"],
+  person: ["C12,8,4", "M4 21c0-4 4-6 8-6s8 2 8 6"],
+  file: ["M6 3h9l4 4v14H6z", "M14 3v5h5", "M9 13h6M9 17h6"],
 };
 function icon(name, size = 22, cls = "") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -352,7 +357,10 @@ function screenHome() {
             icon("down", 30),
             h("span", { class: "tile-text" }, h("span", { class: "tile-title" }, "החתמה"), h("span", { class: "tile-sub" }, "ציוד יוצא לחייל")))
         : h("div", { class: "card soft" }, "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
-      h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי, חוסרים, מול הגדוד ודוחות נשארים בינתיים בבוט. הם יגיעו לכאן בשלבים הבאים.")),
+      h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
+        icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
+        icon("chev", 20, "chev")),
+      h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי, דיווח חוסר ומול הגדוד נשארים בינתיים בבוט. הם יגיעו לכאן בשלבים הבאים.")),
       recentIds.length ? h("section", { class: "stack-sm" },
         h("h2", { class: "sec" }, "חיילים אחרונים"),
         h("div", { class: "chips" }, recentIds.map((id) => {
@@ -483,6 +491,12 @@ function screenSoldier(scr) {
           h("span", { class: "muted grow" }, "ועוד " + (held.length - shown.length) + " פריטים"),
           h("button", { type: "button", class: "btn-link", onclick: () => { scr.all = true; render(false); } }, "הצג הכל")) : null)
         : h("p", { class: "card muted" }, "החייל לא חתום על ציוד."),
+      (() => {
+        const sh = state.snap.has_stock ? (shortagesBySoldier().get(s.id) || []) : [];
+        return sh.length ? h("section", { class: "stack-sm" },
+          h("h2", { class: "sec" }, "חוסרים פתוחים"),
+          h("div", { class: "chips" }, sh.map((x) => h("span", { class: "ichip ichip-danger" }, x.name + (x.qty > 1 ? " " + x.qty : ""))))) : null;
+      })(),
       canSign ? h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי ודיווח חוסר לחייל: בינתיים דרך הבוט.")) : null));
 }
 
@@ -949,7 +963,188 @@ async function logout() {
   showView("login");
 }
 
-const SCREENS = { home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone };
+/* ===================== דוחות ===================== */
+function shortagesBySoldier() {
+  const map = new Map();
+  for (const sh of state.snap.shortages || []) {
+    if (!map.has(sh.soldier_id)) map.set(sh.soldier_id, []);
+    const item = itemById(sh.item_id);
+    map.get(sh.soldier_id).push({ id: sh.item_id, name: item ? item.name : "פריט", qty: sh.qty });
+  }
+  return map;
+}
+
+function notSignedSoldiers(platoonId) {
+  return state.snap.soldiers.filter((s) => (!platoonId || s.platoon_id === platoonId) && holdingsOf(s.id).length === 0);
+}
+
+function offlineDataNote() {
+  return h("p", { class: "note" }, icon("info", 18),
+    h("span", null, (navigator.onLine ? "הנתונים עודכנו " : "בלי קליטה: מוצגים הנתונים השמורים בטלפון מ־") + timeLabel(state.snap.server_time) + "."));
+}
+
+function screenReports() {
+  const stock = state.snap.has_stock;
+  const shortCount = (state.snap.shortages || []).reduce((n, x) => n + x.qty, 0);
+  const notSigned = notSignedSoldiers(0).length;
+  const lowItems = stock ? state.snap.items.filter((i) => i.total > 0 && availableOf(i.id) <= Math.max(1, Math.round(i.total * 0.1))).length : 0;
+
+  const tile = (ic, title, sub, onclick, count, warn) =>
+    h("button", { type: "button", class: "rtile", onclick },
+      h("span", { class: "rtile-top" }, icon(ic, 26), count ? h("span", { class: "count" + (warn ? " count-warn" : "") }, String(count)) : null),
+      h("b", null, title), h("span", { class: "row-sub" }, sub));
+
+  const exportRow = (kind, title, sub) =>
+    h("li", { class: "row" },
+      icon("file", 22, "muted-ic"),
+      h("span", { class: "row-main" }, h("span", { class: "row-title" }, title), h("span", { class: "row-sub" }, sub)),
+      navigator.onLine
+        ? h("a", { class: "btn btn-ghost btn-sm", href: "/api/export/" + kind }, "הורד")
+        : h("span", { class: "muted small" }, "צריך קליטה"));
+
+  return h("div", { class: "screen" },
+    topbar("דוחות"),
+    h("main", { class: "stack pad" },
+      h("div", { class: "rtiles" },
+        tile("people", "דוח מחלקה", "מי חתום על מה, לפי חייל", () => go("platoon", {})),
+        tile("person", "טרם חתמו", "חיילים בלי אף פריט", () => go("platoon", { onlyEmpty: true }), notSigned, true),
+        stock ? tile("box", "מצב מחסן", "במחסן, מוחתם, חסר", () => go("warehouse"), lowItems, true) : null,
+        stock ? tile("warn", "דוח חוסרים", "פריטים שדווחו חסרים", () => go("shortages"), shortCount, true) : null),
+      stock ? h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, "יצוא לאקסל"),
+        h("ul", { class: "list" },
+          exportRow("full", "דוח ציוד מלא", "גיליון לכל מחלקה"),
+          exportRow("shortage", "דוח חוסרים", "כל הפלוגה"),
+          exportRow("battalion", "ציוד מול הגדוד", "מלאי ומי מחזיק")),
+        h("span", { class: "muted small" }, "אותם קבצים שהבוט שולח. הקובץ יורד ישירות לטלפון או למחשב.")) : null,
+      offlineDataNote()));
+}
+
+function screenPlatoon(scr) {
+  if (!scr.platoon) {
+    const recent = (state.snap.recent_soldiers || []).map(soldierById).find(Boolean);
+    scr.platoon = recent ? recent.platoon_id : (state.snap.platoons[0] || {}).id;
+  }
+  scr.open = scr.open || {};
+  const shorts = state.snap.has_stock ? shortagesBySoldier() : new Map();
+  const mates = state.snap.soldiers.filter((s) => s.platoon_id === scr.platoon);
+  const rows = mates.map((s) => ({ s, held: holdingsOf(s.id), sh: shorts.get(s.id) || [] }));
+  const signed = rows.filter((r) => r.held.length).length;
+  const openShort = rows.reduce((n, r) => n + r.sh.reduce((m, x) => m + x.qty, 0), 0);
+  const pct = mates.length ? Math.round((signed / mates.length) * 100) : 0;
+  const shown = (scr.onlyEmpty ? rows.filter((r) => !r.held.length) : rows)
+    .sort((a, b) => (a.held.length ? 1 : 0) - (b.held.length ? 1 : 0) || a.s.name.localeCompare(b.s.name, "he"));
+
+  const fill = h("div", { class: "bar-fill" });
+  fill.style.width = pct + "%";
+
+  const chips = h("div", { class: "chips chips-scroll", role: "group", "aria-label": "בחירת מחלקה" },
+    state.snap.platoons.map((p) => h("button", {
+      type: "button", class: "chip" + (scr.platoon === p.id ? " chip-on" : ""), "aria-pressed": scr.platoon === p.id ? "true" : "false",
+      onclick: () => { scr.platoon = p.id; scr.open = {}; render(false); },
+    }, shortPlatoon(p.name))));
+
+  return h("div", { class: "screen" },
+    topbar("דוח מחלקה", null, { below: chips }),
+    h("main", { class: "stack-sm pad" },
+      h("div", { class: "card stack-sm" },
+        h("div", { class: "row-between" },
+          h("span", null, h("b", { class: "big-num" }, String(signed)), " מתוך " + mates.length + " חתומים על ציוד"),
+          state.snap.has_stock ? h("span", { class: openShort ? "warn-text" : "muted" }, openShort ? openShort + " חוסרים פתוחים" : "אין חוסרים") : null),
+        h("div", { class: "bar-track", role: "img", "aria-label": pct + " אחוז חתומים" }, fill)),
+      h("div", { class: "seg", role: "group", "aria-label": "סינון" },
+        h("button", { type: "button", class: "seg-btn" + (!scr.onlyEmpty ? " seg-on" : ""), "aria-pressed": !scr.onlyEmpty ? "true" : "false", onclick: () => { scr.onlyEmpty = false; render(false); } }, "כל החיילים"),
+        h("button", { type: "button", class: "seg-btn" + (scr.onlyEmpty ? " seg-on" : ""), "aria-pressed": scr.onlyEmpty ? "true" : "false", onclick: () => { scr.onlyEmpty = true; render(false); } }, "טרם חתמו (" + (mates.length - signed) + ")")),
+      shown.length ? h("ul", { class: "list" }, shown.map((r) => reportRow(r, scr)))
+        : h("p", { class: "card muted center" }, scr.onlyEmpty ? "כל החיילים במחלקה חתומים על ציוד." : "אין חיילים במחלקה."),
+      offlineDataNote()));
+}
+
+function reportRow(r, scr) {
+  const units = r.held.reduce((n, x) => n + x.qty, 0);
+  const open = !!scr.open[r.s.id];
+  const sub = r.held.length ? r.held.length + " סוגים · " + units + " יח׳" : null;
+  return h("li", null,
+    h("button", {
+      type: "button", class: "row report-row", "aria-expanded": open ? "true" : "false",
+      onclick: () => { scr.open[r.s.id] = !open; render(false); },
+    },
+      h("span", { class: "row-main" },
+        h("span", { class: "row-title" }, r.s.name),
+        sub ? h("span", { class: "row-sub" }, sub) : null),
+      r.sh.length ? h("span", { class: "tag tag-danger" }, "חוסר " + r.sh.reduce((n, x) => n + x.qty, 0)) : null,
+      r.held.length ? icon(open ? "minus" : "plus", 18, "chev") : h("span", { class: "tag tag-warn" }, "טרם חתם")),
+    open || (!r.held.length && r.sh.length) ? h("div", { class: "report-detail" },
+      h("div", { class: "chips" },
+        r.held.map((x) => h("span", { class: "ichip" }, x.name + " " + x.qty)),
+        r.sh.map((x) => h("span", { class: "ichip ichip-danger" }, "חסר: " + x.name + (x.qty > 1 ? " " + x.qty : "")))),
+      h("button", { type: "button", class: "btn-link", onclick: () => go("soldier", { id: r.s.id }) }, "לכרטיס החייל")) : null);
+}
+
+function screenWarehouse(scr) {
+  scr.q = scr.q || "";
+  const q = scr.q.trim();
+  const items = state.snap.items
+    .filter((i) => !q || i.name.includes(q))
+    .map((i) => {
+      const avail = availableOf(i.id);
+      const issued = i.issued + (i.available - avail);
+      return Object.assign({}, i, { avail, issuedNow: issued, low: i.total > 0 && avail <= Math.max(1, Math.round(i.total * 0.1)) });
+    })
+    .sort((a, b) => (b.low ? 1 : 0) - (a.low ? 1 : 0) || a.name.localeCompare(b.name, "he"));
+
+  const seg = (cls, value, total) => {
+    const el = h("span", { class: "wseg " + cls });
+    el.style.width = (total > 0 ? Math.max(0, Math.min(100, (value / total) * 100)) : 0) + "%";
+    return el;
+  };
+
+  return h("div", { class: "screen" },
+    topbar("מצב מחסן", null, {
+      below: h("label", { class: "search search-sm" }, icon("search", 18),
+        h("input", { type: "search", "data-keep": "wh", placeholder: "חפש פריט", value: scr.q, "aria-label": "חיפוש פריט", oninput: (e) => { scr.q = e.target.value; render(false); } })),
+    }),
+    h("main", { class: "stack-sm pad" },
+      h("div", { class: "legend" },
+        h("span", null, h("i", { class: "wseg-key wseg-issued" }), "מוחתם"),
+        h("span", null, h("i", { class: "wseg-key wseg-missing" }), "חסר"),
+        h("span", null, h("i", { class: "wseg-key wseg-free" }), "במחסן")),
+      h("ul", { class: "list" }, items.map((i) => h("li", { class: "wrow" + (i.low ? " row-warn" : "") },
+        h("div", { class: "row-between" },
+          h("span", { class: "row-title" }, i.name),
+          h("span", { class: i.low ? "warn-text" : "" }, h("b", { class: "big-num-sm" }, String(Math.max(i.avail, 0))), " במחסן")),
+        i.total > 0 ? h("div", { class: "wbar", role: "img", "aria-label": i.issuedNow + " מוחתם, " + i.missing + " חסר, " + i.avail + " במחסן, מתוך " + i.total },
+          seg("wseg-issued", i.issuedNow, i.total), seg("wseg-missing", i.missing, i.total)) : null,
+        h("span", { class: "row-sub" }, "סה״כ " + i.total + " · מוחתם " + i.issuedNow + (i.missing ? " · חסר " + i.missing : "") + (i.avail < 0 ? " · לפי הרישום יצאו יותר ממה שיש" : ""))))),
+      offlineDataNote()));
+}
+
+function screenShortages() {
+  const shorts = shortagesBySoldier();
+  const groups = state.snap.platoons.map((p) => ({
+    p, rows: state.snap.soldiers.filter((s) => s.platoon_id === p.id && shorts.has(s.id)).map((s) => ({ s, sh: shorts.get(s.id) })),
+  })).filter((g) => g.rows.length);
+  const total = (state.snap.shortages || []).reduce((n, x) => n + x.qty, 0);
+
+  return h("div", { class: "screen" },
+    topbar("דוח חוסרים", total ? total + " פריטים חסרים" : null),
+    h("main", { class: "stack pad" },
+      groups.length ? groups.map((g) => h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, g.p.name),
+        h("ul", { class: "list" }, g.rows.map((r) => h("li", null,
+          h("button", { type: "button", class: "row report-row", onclick: () => go("soldier", { id: r.s.id }) },
+            h("span", { class: "row-main" },
+              h("span", { class: "row-title" }, r.s.name),
+              h("span", { class: "row-sub" }, r.sh.map((x) => x.name + (x.qty > 1 ? " " + x.qty : "")).join(", "))),
+            icon("chev", 20, "chev"))))))) : h("p", { class: "card muted center" }, "אין חוסרים פתוחים."),
+      h("p", { class: "note" }, icon("info", 18), h("span", null, "דיווח חוסר וביטולו: בינתיים דרך הבוט.")),
+      offlineDataNote()));
+}
+
+const SCREENS = {
+  home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
+  reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
+};
 
 /* ---------- מסך כניסה ---------- */
 const otpInputs = () => Array.from($("otp").querySelectorAll("input"));
