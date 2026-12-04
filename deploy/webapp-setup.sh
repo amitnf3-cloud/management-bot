@@ -36,6 +36,7 @@ install_service() {
   "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
   echo "== Creating the app tables (safe to run again)"
   "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/migrate_2026_12_03_webapp.py"
+  "$APP_DIR/.venv/bin/python" "$APP_DIR/scripts/migrate_2026_12_04_signoffs.py"
   echo "== Installing management-webapp.service"
   render "$APP_DIR/deploy/systemd/management-webapp.service" | sudo tee /etc/systemd/system/management-webapp.service >/dev/null
   sudo systemctl daemon-reload

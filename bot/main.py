@@ -17,6 +17,7 @@ from telegram.ext import (
 )
 
 from db import operations as ops
+from db.catalog import KITS, QTY_ITEMS
 from db.excel_export import build_full_report, build_shortage_report, build_battalion_inventory_report
 from bot import access
 from db import app_auth
@@ -48,29 +49,6 @@ def _make_undo_button(action: str, soldier_id: int, item_id: int, qty: int):
     )]
 
 ACTION_LABELS = {"issue": "החתמה", "return": "זיכוי", "shortage": "דיווח חוסר"}
-
-# פריטים שהכמות שלהם משתנה - רק בהם שואלים "כמה יחידות". כל השאר = 1 אוטומטית
-QTY_ITEMS = {"מחסניות", "בירכיות", "תוף"}
-
-KITS = {
-    "kit_rifle": {
-        "label": "🎖️ ציוד רובאי מלא",
-        "items": [
-            ("וסט לוחם", 1), ("מחסניות", 6), ("שלוקר", 1),
-            ("משקפי מגן", 1), ("ח\"ע", 1), ("תא - ציוד רפואי אישי", 1),
-            ("קסדה", 1), ("בירכיות", 2), ("פאוץ גב", 1),
-        ],
-    },
-    "kit_negev_mag": {
-        "label": "🔫 ציוד לחימה מלא - נגב/מאג",
-        "items": [
-            ("וסט מאג/נגב", 1), ("תוף", 4), ("שלוקר", 1),
-            ("משקפי מגן", 1), ("ח\"ע", 1), ("תא - ציוד רפואי אישי", 1),
-            ("קסדה", 1), ("בירכיות", 2),
-        ],
-    },
-}
-
 
 async def send_private_report(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, kind: str):
     prev_id = context.user_data.get(f"last_msg_{kind}")

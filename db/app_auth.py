@@ -111,21 +111,3 @@ def revoke_session(token: Optional[str]) -> None:
         conn.commit()
     finally:
         conn.close()
-
-
-def record_test_op(client_op_id: str, telegram_id: str, note: Optional[str],
-                   client_time: Optional[datetime]) -> bool:
-    """שומר פעולת בדיקה מהתור. מחזיר True אם נשמרה עכשיו, False אם כבר הייתה (שליחה כפולה)."""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """INSERT INTO app_test_ops (client_op_id, telegram_id, note, client_time)
-               VALUES (%s, %s, %s, %s) ON CONFLICT (client_op_id) DO NOTHING""",
-            (client_op_id[:64], str(telegram_id), (note or "")[:200], client_time),
-        )
-        created = cur.rowcount == 1
-        conn.commit()
-        return created
-    finally:
-        conn.close()

@@ -85,8 +85,20 @@ A standalone app, saved to the phone home screen, that will replace the bot menu
 - **Only hashes are stored.** The database keeps a hash of each code and each device key, never the value itself.
 - **Brute-force limits:** at most 10 wrong codes per address in 10 minutes, and 30 for the whole server in 5 minutes.
 - **Works offline.** A service worker keeps the app pages on the phone, so the app opens without network.
-- **Offline queue.** Actions made without network wait in an IndexedDB outbox and are sent in order when the network returns. Each action carries a unique ID, so a retry never creates a duplicate. Phase 1 tests this queue with test actions only.
+- **Offline queue.** Actions made without network wait in an IndexedDB outbox and are sent in order when the network returns. Each action carries a unique ID, so a retry never creates a duplicate.
 - Hebrew, right-to-left, with its own icon and app manifest.
+
+Phases 2 and 3 add issuing equipment to soldiers:
+
+- **Flow:** find a soldier (search works offline), open the soldier card, build a basket (kits in one tap, quantities with + and −), then the soldier confirms on the screen.
+- **Soldier confirmation:** a finger signature, or the last 4 digits of the personal number as a fast path. When a personal number is on file, the phone checks the digits before saving.
+- **One form per signing** (`signoffs` table, `db/signoffs.py`). All items are written in one database transaction, and `transactions.signoff_id` links each history row to its form.
+- **Undo** of a whole form adds return rows and marks the form voided. Nothing is deleted.
+- **Offline data:** `/api/snapshot` gives the phone soldiers, items, kits and holdings. The phone shows its own queued actions on top of that data until the server confirms them.
+- **Permissions:** only `full` users can sign soldiers in the app. Other levels can search and view.
+- Kits and the items that ask for a quantity live in `db/catalog.py`, shared with the bot.
+
+Migration for phases 2 and 3: `scripts/migrate_2026_12_04_signoffs.py`. It is also run by `deploy/webapp-setup.sh service`.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.
 

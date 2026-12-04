@@ -12,8 +12,8 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script>
+<link rel="stylesheet" href="/app.css?v=2">
+<script src="/app.js?v=2" defer></script>
 </head>
 <body>
 <div id="app" class="app">
@@ -63,43 +63,10 @@
     </form>
   </section>
 
-  <!-- ===== מסך בית (שלב ראשון: בדיקת עבודה בלי קליטה) ===== -->
-  <section id="view-home" class="view" hidden>
-    <header class="topbar">
-      <div class="topbar-row">
-        <div class="stack-xs">
-          <span class="topbar-sub" id="home-level"></span>
-          <span class="topbar-title" id="home-name"></span>
-        </div>
-        <span id="net-pill" class="pill" role="status"></span>
-      </div>
-    </header>
+  <!-- ===== האפליקציה עצמה: המסכים נבנים ב־app.js ===== -->
+  <section id="view-main" class="view" hidden></section>
 
-    <main class="stack pad">
-      <div class="card stack-sm">
-        <h2>שלב ראשון: בדיקת עבודה בלי קליטה</h2>
-        <p class="muted-dark">כל לחיצה יוצרת פעולת בדיקה שנשמרת בטלפון. כשיש קליטה היא נשלחת לשרת לבד. כדי לבדוק: העבר למצב טיסה, סגור את האפליקציה, פתח אותה שוב מהסמל במסך הבית, ולחץ כמה פעמים.</p>
-      </div>
-
-      <button type="button" id="add-op" class="btn btn-primary btn-xl">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        הוסף פעולת בדיקה
-      </button>
-
-      <section class="stack-sm" aria-labelledby="ops-title">
-        <div class="row-between">
-          <h2 id="ops-title">פעולות אחרונות</h2>
-          <button type="button" id="sync-now" class="btn-link">שלח עכשיו</button>
-        </div>
-        <ul id="ops-list" class="list"></ul>
-        <p id="ops-empty" class="muted">עוד אין פעולות.</p>
-      </section>
-
-      <button type="button" id="logout" class="btn btn-ghost">התנתק מהמכשיר הזה</button>
-      <p class="muted center" id="app-version"></p>
-    </main>
-  </section>
-
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </div>
 </body>
 </html>
