@@ -47,6 +47,11 @@ Telegram  -->  Bot (Python, EC2, systemd service)  -->  PostgreSQL (AWS RDS)
 - Sign, return, inventory and Excel export
 - Intended for the battalion logistics (mefaleg) staff
 
+**Sign-off web app (in progress)**
+- A standalone web app, saved to the phone home screen, that will replace the bot menus. Designs and plan were approved in December 2026.
+- Phase 1 (this release): sign-in with a one-time code from the bot (🔑 button or `/login`), device stays signed in for 30 days, and an offline queue test.
+- Server side: `webapp/server.py` behind Caddy (HTTPS). One-time setup: `deploy/webapp-setup.sh`.
+
 **Permissions**
 - `full`: everything
 - `mefaleg`: battalion layer
@@ -55,6 +60,9 @@ Telegram  -->  Bot (Python, EC2, systemd service)  -->  PostgreSQL (AWS RDS)
 ## Project structure
 
 ```
+webapp/
+  server.py          Web app server: sign-in, data API, serves the app pages
+  static/            The app itself (Hebrew, works offline after the first visit)
 bot/
   main.py            Telegram bot: menus, conversations, buttons
   access.py          Permission levels and user registration

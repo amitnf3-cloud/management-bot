@@ -19,6 +19,7 @@ from telegram.ext import (
 from db import operations as ops
 from db.excel_export import build_full_report, build_shortage_report, build_battalion_inventory_report
 from bot import access
+from db import app_auth
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -188,12 +189,42 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via
         ])
     else:
         buttons.append([InlineKeyboardButton("📊 דוח מחלקה", callback_data="report")])
+    buttons.append([InlineKeyboardButton("🔑 קוד כניסה לאפליקציה", callback_data="app_login")])
 
     if via_message:
         await update.message.reply_text("מה תרצה לעשות?", reply_markup=InlineKeyboardMarkup(buttons))
     else:
         await update.callback_query.edit_message_text("מה תרצה לעשות?", reply_markup=InlineKeyboardMarkup(buttons))
     return CHOOSE_ACTION
+
+
+async def send_app_login_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """שולח קוד כניסה חד־פעמי לאפליקציה, בהודעה פרטית, רק למשתמש רשום."""
+    tg_id = str(update.effective_user.id)
+    if access.get_access_level(tg_id) is None:
+        text = "לא זוהית כמשתמש מורשה במערכת. פנה לרספ כדי להוסיף אותך."
+        if update.callback_query:
+            await update.callback_query.edit_message_text(text)
+        else:
+            await update.message.reply_text(text)
+        return ConversationHandler.END
+    try:
+        code = app_auth.create_login_code(tg_id)
+    except Exception:
+        logger.exception("create_login_code failed")
+        text = "האפליקציה עוד לא הופעלה בשרת. נסה שוב מאוחר יותר."
+        if update.callback_query:
+            await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+        else:
+            await update.message.reply_text(text)
+        return ConversationHandler.END
+    text = (f"🔑 קוד הכניסה שלך לאפליקציה:\n\n{code}\n\n"
+            "תקף ל־5 דקות ולשימוש אחד. אל תעביר אותו לאף אחד.")
+    await send_private_report(context, update.effective_user.id, text, kind="app_login_code")
+    if update.callback_query:
+        await update.callback_query.edit_message_text(
+            "✅ הקוד נשלח אליך בהודעה פרטית.", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+    return ConversationHandler.END
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -259,6 +290,10 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
     action = query.data
     context.user_data["action"] = action
     tg_id = str(update.effective_user.id)
+
+    if action == "app_login":
+        await send_app_login_code(update, context)
+        return ConversationHandler.END
 
     # -------- תת-תפריטים --------
     if action == "sub_shortage":
@@ -743,6 +778,7 @@ def main():
 
     common_entry_points = [
         CommandHandler("start", start),
+        CommandHandler("login", send_app_login_code),
         CallbackQueryHandler(back_to_menu, pattern="^menu$"),
         CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
         CallbackQueryHandler(undo_specific_action, pattern="^undo_"),
@@ -815,6 +851,7 @@ def main():
         },
         fallbacks=[
             CommandHandler("cancel", cancel),
+            CommandHandler("login", send_app_login_code),
             CallbackQueryHandler(back_to_menu, pattern="^menu$"),
             CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
             CallbackQueryHandler(undo_specific_action, pattern="^undo_"),
