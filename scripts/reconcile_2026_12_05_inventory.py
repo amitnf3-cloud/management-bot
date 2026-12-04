@@ -6,6 +6,10 @@
 שאינם ברשימת ההחתמה לחיילים, בכמות החסרה בלבד (בדף פחות במערכת), כרישום אחד אצל איש המפל״ג.
 רישום חוזר לא יוצר כפילות (מזהה קבוע). כמויות ברשימת ההחתמה לחיילים לא משתנות: רק מוצגות.
 
+באותה הרצה עם --apply מתעדכנת גם רשימת ההחתמה לחיילים לפי המלאי שאושר (PERSONAL_TARGETS):
+הסה"כ של כל פריט משתנה למספר שבדף, ופריטים חסרים נוספים. ברכיות נספרות מעכשיו בזוגות:
+חייל שרשומות עליו 2 ברכיות יירשם עם זוג אחד (וגם דיווחי חוסר פתוחים).
+
 השם של איש המפל״ג נשלח כפרמטר ולא כתוב כאן, כי המאגר ציבורי.
 """
 import argparse
@@ -78,6 +82,34 @@ SHEET_PERSONAL = [
 ]
 
 
+# המלאי המעודכן של רשימת ההחתמה, כפי ש־AMIT אישר ב־5.12.2026
+# (שם במערכת או שם לפריט חדש, שמות נוספים לחיפוש, סה"כ)
+PERSONAL_TARGETS = [
+    ("וסט לוחם", ["ערכה אפוד מודולרי לוחם"], 60),
+    ("וסט מאג/נגב", ["ערכה אפוד מודולרי נגב"], 9),
+    ("אפוד חובש 528", [], 6),
+    ("אפוד מטול", [], 4),
+    ("פאוץ גב", [], 64),
+    ("פלטות קרמי", ["לוח מיגון"], 138),
+    ("חזיה קרמי", [], 4),
+    ("תיק לאו", ["תיק לואו"], 88),
+    ("קסדה", [], 70),
+    ("קסדה תרומה", ["קסדה טקטית תרומה"], 11),
+    ("בירכיות", ["ברכיות"], 82),
+    ("מחסניות", [], 370),
+    ("שלוקר", [], 69),
+    ("שומר אחי", [], 60),
+    ("מדונה", [], 2),
+    ("תוף", [], 55),
+    ("ערכת כלבו למא\"ג", [], 3),
+    ("ערכת כלבו לנגב", [], 4),
+    ("מכנס", [], 43),
+    ("ח\"ע", [], 42),
+    ("תא - ציוד רפואי אישי", ["ת\"א"], 27),
+]
+PAIRS_ITEM = "בירכיות"
+
+
 def norm(s: str) -> str:
     for ch in "\"'״׳ -.":
         s = s.replace(ch, "")
@@ -85,7 +117,7 @@ def norm(s: str) -> str:
 
 
 def load(cur, layer):
-    cur.execute("SELECT id, name, total_quantity FROM equipment_types WHERE layer = %s AND is_active = 1", (layer,))
+    cur.execute("SELECT id, name, unit, total_quantity FROM equipment_types WHERE layer = %s AND is_active = 1", (layer,))
     return {norm(r["name"]): r for r in cur.fetchall()}
 
 
@@ -160,16 +192,75 @@ def main():
         if r["id"] not in seen:
             print("  " + r["name"] + " (" + str(r["total_quantity"]) + ")")
 
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """SELECT et.id, COALESCE(SUM(ch.quantity), 0) AS issued FROM equipment_types et
+               LEFT JOIN current_holdings ch ON ch.equipment_type_id = et.id AND ch.soldier_id IS NOT NULL
+               WHERE et.layer = 'personal' GROUP BY et.id"""
+        )
+        issued = {r["id"]: int(r["issued"]) for r in cur.fetchall()}
+        pairs = find(personal, PAIRS_ITEM, [])
+        pair_rows = []
+        if pairs:
+            cur.execute("SELECT quantity, COUNT(*) AS n FROM current_holdings WHERE equipment_type_id = %s AND soldier_id IS NOT NULL GROUP BY quantity ORDER BY quantity", (pairs["id"],))
+            pair_rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    print("\n=== עדכון רשימת ההחתמה לפי המלאי שאושר ===")
+    row(["פריט", "היום", "יהיה", "מוחתם כרגע", "מה יקרה"])
+    updates, creates = [], []
+    for name, aliases, target in PERSONAL_TARGETS:
+        p = find(personal, name, aliases)
+        if not p:
+            creates.append((name, target))
+            row([name, "אין", target, 0, "פריט חדש"])
+            continue
+        out = issued.get(p["id"], 0)
+        if p["name"] == PAIRS_ITEM and p.get("unit") != "זוג":
+            out = sum(((r["quantity"] + 1) // 2) * r["n"] for r in pair_rows)
+        warn = " · ⚠️ מוחתם יותר מהמלאי" if out > target else ""
+        if p["total_quantity"] != target:
+            updates.append((p["id"], target))
+            row([p["name"], p["total_quantity"], target, out, "יתעדכן" + warn])
+        else:
+            row([p["name"], p["total_quantity"], target, out, "תואם" + warn])
+    if pair_rows and pairs.get("unit") != "זוג":
+        print("ברכיות בזוגות: " + ", ".join(str(r["n"]) + " חיילים עם " + str(r["quantity"]) + " ← " + str((r["quantity"] + 1) // 2) + " זוג" for r in pair_rows))
+
     units = sum(ln["qty"] for ln in lines)
     print("\nסיכום: " + str(len(lines)) + " פריטים, " + str(units) + " יחידות להוספה מול הגדוד.")
+    print("רשימת ההחתמה: " + str(len(updates)) + " פריטים יתעדכנו, " + str(len(creates)) + " פריטים חדשים.")
     if not args.apply:
         print("זו הייתה רק בדיקה. כדי להכניס: אותה פקודה עם --apply --holder \"<שם>\"")
         return
+
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        for item_id, target in updates:
+            cur.execute("UPDATE equipment_types SET total_quantity = %s WHERE id = %s", (target, item_id))
+        for name, target in creates:
+            cur.execute(
+                "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'personal', %s)", (name, target))
+        if pairs and pairs.get("unit") != "זוג":
+            # המעבר לזוגות קורה פעם אחת בלבד: מסומן ביחידה "זוג"
+            cur.execute("UPDATE current_holdings SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s", (pairs["id"],))
+            cur.execute("UPDATE shortages SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s", (pairs["id"],))
+            cur.execute("UPDATE equipment_types SET unit = 'זוג' WHERE id = %s", (pairs["id"],))
+            print("✅ ברכיות הועברו לספירה בזוגות")
+        conn.commit()
+        print("✅ רשימת ההחתמה עודכנה")
+    finally:
+        conn.close()
+
     if not lines:
-        print("אין מה להוסיף.")
+        print("מול הגדוד: אין מה להוסיף.")
         return
     res = battalion.record(OP_ID, "issue", lines, None, args.holder, FORM, "script", "השוואת דפים", None)
-    print("✅ נרשם" if res["status"] == "saved" else "⏭️  כבר נרשם קודם, לא נוסף שוב")
+    print("✅ מול הגדוד נרשם" if res["status"] == "saved" else "⏭️  מול הגדוד כבר נרשם קודם, לא נוסף שוב")
 
 
 if __name__ == "__main__":
