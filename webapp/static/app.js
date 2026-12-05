@@ -854,7 +854,7 @@ function confirmVoid(clientOpId, name) {
 }
 
 async function voidSignoff(clientOpId, local) {
-  if (local && local.status === "pending" && !state.syncing) {
+  if (local && local.status === "pending" && !local.sent && !state.syncing) {
     // הטופס עוד לא יצא מהטלפון: פשוט לא שולחים אותו. נשאר רישום מקומי שבוטל.
     local.status = "cancelled";
     await db.putOp(local);
@@ -889,6 +889,8 @@ async function sync(manual) {
     for (;;) {
       const pending = state.ops.filter((o) => o.status === "pending").sort((a, b) => a.client_time.localeCompare(b.client_time)).slice(0, 20);
       if (!pending.length) break;
+      // מסמנים לפני השליחה: אם התשובה תאבד, אולי השרת כבר שמר, ואז ביטול חייב לעבור דרך השרת
+      for (const o of pending) if (!o.sent) { o.sent = true; await db.putOp(o); }
       const { status, data } = await api("/api/ops", { ops: pending.map(wireOp) });
       if (status === 401) { needLogin(); return; }
       if (status === 403) { toast("אין לך הרשאה לפעולה הזו."); break; }
@@ -1490,7 +1492,7 @@ function batConfirmVoid(op, holder) {
 }
 
 async function batVoid(clientOpId, local) {
-  if (local && local.status === "pending" && !state.syncing) {
+  if (local && local.status === "pending" && !local.sent && !state.syncing) {
     local.status = "cancelled";
     await db.putOp(local);
     const v = { client_op_id: newId(), type: "battalion_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "saved", local_only: true, synced_at: 0 };

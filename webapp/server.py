@@ -58,10 +58,15 @@ def _prune(q: deque, window: float, now: float) -> None:
 def _login_blocked(ip: str) -> bool:
     now = time.monotonic()
     with _fail_lock:
-        q = _fails_by_ip.setdefault(ip, deque())
-        _prune(q, 600, now)
+        q = _fails_by_ip.get(ip)
+        if q is not None:
+            _prune(q, 600, now)
+            if not q:
+                del _fails_by_ip[ip]
+                q = None
         _prune(_fails_global, 300, now)
-        return len(q) >= 10 or len(_fails_global) >= 30
+        # המגבלה העיקרית היא לפי כתובת. המגבלה הכללית גבוהה מאוד, כדי שתוקף אחד לא יוכל לנעול את כולם.
+        return (q is not None and len(q) >= 10) or len(_fails_global) >= 500
 
 
 def _record_fail(ip: str) -> None:

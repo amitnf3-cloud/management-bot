@@ -54,6 +54,19 @@ def _check_duplicate(cur, name: str, platoon_id: int, except_id: Optional[int] =
         raise SignoffError("כבר יש חייל בשם הזה במחלקה")
 
 
+def _claim_pn(cur, pn: Optional[str], soldier_id: Optional[int] = None) -> None:
+    """המספר האישי ייחודי במסד. אם הוא שייך לחייל פעיל אחר: שגיאה ברורה.
+    אם הוא שייך לחייל שהוסר (למשל חייל שחוזר): משחררים אותו מהרישום הישן."""
+    if not pn:
+        return
+    cur.execute("SELECT id, full_name, is_active FROM soldiers WHERE personal_number = %s AND id <> %s",
+                (pn, soldier_id or 0))
+    for r in cur.fetchall():
+        if r["is_active"]:
+            raise SignoffError("המספר האישי הזה כבר רשום אצל " + r["full_name"])
+        cur.execute("UPDATE soldiers SET personal_number = NULL WHERE id = %s", (r["id"],))
+
+
 def add(name: str, platoon_id: int, personal_number: Optional[str]) -> dict:
     name = _clean_name(name)
     pn = _clean_pn(personal_number)
@@ -62,6 +75,7 @@ def add(name: str, platoon_id: int, personal_number: Optional[str]) -> dict:
         cur = conn.cursor()
         _check_platoon(cur, platoon_id)
         _check_duplicate(cur, name, platoon_id)
+        _claim_pn(cur, pn)
         cur.execute(
             "INSERT INTO soldiers (full_name, platoon_id, personal_number) VALUES (%s, %s, %s) RETURNING id",
             (name, platoon_id, pn),
@@ -90,6 +104,7 @@ def update(soldier_id: int, name: Optional[str], platoon_id: Optional[int], pers
         cur.execute("UPDATE soldiers SET full_name = %s, platoon_id = %s WHERE id = %s", (new_name, new_platoon, soldier_id))
         pn = _clean_pn(personal_number)
         if pn:
+            _claim_pn(cur, pn, soldier_id)
             cur.execute("UPDATE soldiers SET personal_number = %s WHERE id = %s", (pn, soldier_id))
         conn.commit()
         return {"id": soldier_id}

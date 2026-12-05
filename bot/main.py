@@ -198,7 +198,16 @@ async def send_app_login_code(update: Update, context: ContextTypes.DEFAULT_TYPE
         return ConversationHandler.END
     text = (f"🔑 קוד הכניסה שלך לאפליקציה:\n\n{code}\n\n"
             "תקף ל־5 דקות ולשימוש אחד. אל תעביר אותו לאף אחד.")
-    await send_private_report(context, update.effective_user.id, text, kind="app_login_code")
+    try:
+        await send_private_report(context, update.effective_user.id, text, kind="app_login_code")
+    except Exception:
+        logger.exception("sending app login code failed")
+        fail = "לא הצלחתי לשלוח לך הודעה פרטית. פתח צ׳אט פרטי עם הבוט, לחץ Start, ונסה שוב."
+        if update.callback_query:
+            await update.callback_query.edit_message_text(fail, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+        else:
+            await update.message.reply_text(fail)
+        return ConversationHandler.END
     if update.callback_query:
         await update.callback_query.edit_message_text(
             "✅ הקוד נשלח אליך בהודעה פרטית.", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))

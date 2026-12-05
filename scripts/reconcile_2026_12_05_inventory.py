@@ -152,8 +152,13 @@ def main():
     print("\n=== דף ציוד פלוגתי ===")
     row(["פריט", "בדף", "במערכת", "איפה", "מה יקרה"])
     lines = []
+    # פריטים שמופיעים ברשימת ההחתמה המעודכנת לא נכנסים מול הגדוד, גם אם עוד לא קיימים במערכת
+    targeted = {norm(n) for t_name, t_aliases, _ in PERSONAL_TARGETS for n in [t_name] + t_aliases}
     for name, qty, aliases in SHEET_COMPANY:
         p = find(personal, name, aliases)
+        if not p and any(norm(n) in targeted for n in [name] + aliases):
+            row([name, qty, "אין", "החתמה לחיילים", "ייווצר ברשימת ההחתמה (למטה)"])
+            continue
         if p:
             diff = qty - p["total_quantity"]
             row([name, qty, p["total_quantity"], "החתמה לחיילים (" + p["name"] + ")",
@@ -259,7 +264,7 @@ def main():
             log(cur.fetchone()["id"], "new", 0, target)
         if pairs and pairs.get("unit") != "זוג":
             # המעבר לזוגות קורה פעם אחת בלבד: מסומן ביחידה "זוג"
-            cur.execute("UPDATE current_holdings SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s", (pairs["id"],))
+            cur.execute("UPDATE current_holdings SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s AND soldier_id IS NOT NULL", (pairs["id"],))
             # חוסרים: כל דיווח הוא שורה נפרדת, אז מחשבים לכל חייל את הסכום ורק אז ממירים לזוגות
             cur.execute(
                 """SELECT soldier_id, SUM(quantity) AS q, MIN(id) AS keep FROM shortages

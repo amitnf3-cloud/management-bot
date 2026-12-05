@@ -117,7 +117,9 @@ Side menu and soldier management:
 - **Side menu** (☰ on every main screen): home, issue, all reports, battalion, soldier management, sign out.
 - **Soldier management** (`full` and `mefaleg`, like the bot): add a soldier, edit the name or personal number, move to another platoon (equipment stays on the soldier), and remove. Removing returns the soldier's equipment to the warehouse and records it in the history, the same as the bot. These actions need network. `db/soldiers_admin.py`, `/api/soldiers`.
 
-Migrations: `scripts/migrate_2026_12_04_signoffs.py` and `scripts/migrate_2026_12_04_battalion.py`. Both are run by `deploy/webapp-setup.sh service`.
+Manual stock updates (`full` and `mefaleg`): tap an item in the warehouse screen to add a donation ("קיבלנו עוד"), set the counted total, or add a new item. Every change is logged in `stock_adjustments` with who, when and a note (`db/stock.py`, `/api/stock`).
+
+Migrations: `scripts/run_app_migrations.py` runs all app migrations in order. They only add tables and columns and are safe to run again. `deploy/deploy.sh` runs it on every update and `deploy/webapp-setup.sh service` runs it on setup.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.
 

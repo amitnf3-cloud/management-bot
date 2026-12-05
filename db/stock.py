@@ -4,6 +4,8 @@
 """
 from typing import Optional
 
+import psycopg2
+
 from db.operations import get_conn
 from db.signoffs import SignoffError
 
@@ -42,8 +44,9 @@ def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name
     conn = get_conn()
     try:
         cur = conn.cursor()
-        if _seen(cur, op_id):
-            cur.execute("SELECT total_quantity FROM equipment_types WHERE id = %s", (item_id,))
+        prev = _seen(cur, op_id)
+        if prev:
+            cur.execute("SELECT total_quantity FROM equipment_types WHERE id = %s", (prev,))
             return {"total": cur.fetchone()["total_quantity"], "duplicate": True}
         cur.execute(
             "SELECT id, total_quantity FROM equipment_types WHERE id = %s AND layer = 'personal' AND is_active = 1 FOR UPDATE",
@@ -61,6 +64,10 @@ def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name
             _log(cur, item_id, mode, old, new, _note(note), tg, name, op_id)
         conn.commit()
         return {"total": new}
+    except psycopg2.errors.UniqueViolation:
+        # אותה שמירה נשלחה פעמיים במקביל: הראשונה נרשמה, השנייה לא משנה כלום
+        conn.rollback()
+        return {"total": _current_total(item_id), "duplicate": True}
     except Exception:
         conn.rollback()
         raise
@@ -94,6 +101,17 @@ def create(name_: str, qty: int, note: Optional[str], tg: str, name: str, op_id:
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+def _current_total(item_id: int) -> int:
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT total_quantity FROM equipment_types WHERE id = %s", (item_id,))
+        row = cur.fetchone()
+        return row["total_quantity"] if row else 0
     finally:
         conn.close()
 
