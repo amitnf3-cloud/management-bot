@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.6.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -854,7 +854,7 @@ function confirmVoid(clientOpId, name) {
 }
 
 async function voidSignoff(clientOpId, local) {
-  if (local && local.status === "pending" && !state.syncing) {
+  if (local && local.status === "pending" && !local.sent && !state.syncing) {
     // הטופס עוד לא יצא מהטלפון: פשוט לא שולחים אותו. נשאר רישום מקומי שבוטל.
     local.status = "cancelled";
     await db.putOp(local);
@@ -889,6 +889,8 @@ async function sync(manual) {
     for (;;) {
       const pending = state.ops.filter((o) => o.status === "pending").sort((a, b) => a.client_time.localeCompare(b.client_time)).slice(0, 20);
       if (!pending.length) break;
+      // מסמנים לפני השליחה: אם התשובה תאבד, אולי השרת כבר שמר, ואז ביטול חייב לעבור דרך השרת
+      for (const o of pending) if (!o.sent) { o.sent = true; await db.putOp(o); }
       const { status, data } = await api("/api/ops", { ops: pending.map(wireOp) });
       if (status === 401) { needLogin(); return; }
       if (status === 403) { toast("אין לך הרשאה לפעולה הזו."); break; }
@@ -1109,7 +1111,8 @@ function screenWarehouse(scr) {
     return el;
   };
 
-  return h("div", { class: "screen" },
+  const canEdit = state.user.can_edit;
+  return h("div", { class: "screen" + (canEdit ? " screen-footer" : "") },
     topbar("מצב מחסן", null, {
       below: h("label", { class: "search search-sm" }, icon("search", 18),
         h("input", { type: "search", "data-keep": "wh", placeholder: "חפש פריט", value: scr.q, "aria-label": "חיפוש פריט", oninput: (e) => { scr.q = e.target.value; render(false); } })),
@@ -1120,13 +1123,17 @@ function screenWarehouse(scr) {
         h("span", null, h("i", { class: "wseg-key wseg-missing" }), "חסר"),
         h("span", null, h("i", { class: "wseg-key wseg-free" }), "במחסן")),
       h("ul", { class: "list" }, items.map((i) => h("li", { class: "wrow" + (i.low ? " row-warn" : "") },
+        canEdit ? h("button", { type: "button", class: "wrow-edit", "aria-label": "עדכון כמות: " + i.name, onclick: () => go("stockedit", { id: i.id }) }) : null,
         h("div", { class: "row-between" },
           h("span", { class: "row-title" }, i.name),
           h("span", { class: i.low ? "warn-text" : "" }, h("b", { class: "big-num-sm" }, String(Math.max(i.avail, 0))), " במחסן")),
         i.total > 0 ? h("div", { class: "wbar", role: "img", "aria-label": i.issuedNow + " מוחתם, " + i.missing + " חסר, " + i.avail + " במחסן, מתוך " + i.total },
           seg("wseg-issued", i.issuedNow, i.total), seg("wseg-missing", i.missing, i.total)) : null,
         h("span", { class: "row-sub" }, "סה״כ " + i.total + " · מוחתם " + i.issuedNow + (i.missing ? " · חסר " + i.missing : "") + (i.avail < 0 ? " · לפי הרישום יצאו יותר ממה שיש" : ""))))),
-      offlineDataNote()));
+      canEdit ? h("p", { class: "muted small center" }, "לחיצה על פריט: עדכון כמות, תרומה או ספירה") : null,
+      offlineDataNote()),
+    canEdit ? h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-ghost btn-xl", onclick: () => go("stockedit", { id: 0 }) }, icon("plus", 20), "פריט חדש במחסן")) : null);
 }
 
 function screenShortages() {
@@ -1485,7 +1492,7 @@ function batConfirmVoid(op, holder) {
 }
 
 async function batVoid(clientOpId, local) {
-  if (local && local.status === "pending" && !state.syncing) {
+  if (local && local.status === "pending" && !local.sent && !state.syncing) {
     local.status = "cancelled";
     await db.putOp(local);
     const v = { client_op_id: newId(), type: "battalion_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "saved", local_only: true, synced_at: 0 };
@@ -1638,7 +1645,7 @@ async function soldierCall(path, body, scr) {
     const { status, data } = await api(path, body);
     if (status === 401) { needLogin(); return null; }
     if (status === 200) return data;
-    const msg = status === 403 ? "אין לך הרשאה לנהל חיילים." : (data.error || "השמירה נכשלה. נסה שוב.");
+    const msg = status === 403 ? "אין לך הרשאה לפעולה הזו." : (data.error || "השמירה נכשלה. נסה שוב.");
     if (scr) scr.form.error = msg; else toast(msg);
   } catch (e) {
     const msg = "אין חיבור לשרת. נסה שוב כשיש קליטה.";
@@ -1679,10 +1686,96 @@ async function soldierRemove(s, held) {
   back();
 }
 
+/* ===================== עדכון מלאי ידני ===================== */
+function screenStockEdit(scr) {
+  if (!state.user.can_edit || !state.snap.has_stock) return screenHome();
+  const isNew = !scr.id;
+  const item = isNew ? null : itemById(scr.id);
+  if (!isNew && !item) return h("div", { class: "screen" }, topbar("הפריט לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר."));
+  if (!scr.form) {
+    scr.form = { mode: "add", qty: "", note: isNew ? "" : "תרומה", name: "", error: "", busy: false, opId: newId(), done: false };
+  }
+  if (!isNew && !scr.logLoaded && !scr.logLoading && navigator.onLine) loadStockLog(scr);
+  const f = scr.form;
+  const online = navigator.onLine;
+  const avail = item ? availableOf(item.id) : 0;
+  const issued = item ? item.issued + (item.available - avail) : 0;
+  const n = parseInt(String(f.qty).replace(/\D/g, ""), 10);
+  const qty = isNaN(n) ? null : n;
+  let preview = null;
+  if (item && qty !== null) {
+    const after = f.mode === "add" ? item.total + qty : qty;
+    preview = h("p", { class: after < issued + item.missing ? "warn-text" : "muted-dark" },
+      "הסה״כ יהיה " + after + " (היום " + item.total + ")" + (after < issued + item.missing ? ". שים לב: מוחתמים וחסרים " + (issued + item.missing) + ", יותר מהסה״כ" : ""));
+  }
+  const unit = item && item.unit && item.unit !== "יחידה" ? " (" + item.unit + ")" : "";
+
+  return h("div", { class: "screen screen-footer" },
+    topbar(isNew ? "פריט חדש במחסן" : item.name + unit, isNew ? "מצב מחסן" : "עדכון מלאי"),
+    h("main", { class: "stack pad" },
+      item ? h("div", { class: "stats stats-light" },
+        h("div", { class: "stat" }, h("b", null, String(item.total)), h("span", null, "סה״כ")),
+        h("div", { class: "stat" }, h("b", null, String(issued)), h("span", null, "מוחתם")),
+        h("div", { class: "stat" }, h("b", null, String(Math.max(avail, 0))), h("span", null, "במחסן"))) : null,
+      isNew ? h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "שם הפריט"),
+        h("input", { class: "field", type: "text", "data-keep": "stname", maxlength: "80", autocomplete: "off", value: f.name, placeholder: "לדוגמה: כפפות טקטיות", oninput: (e) => { f.name = e.target.value; } })) : null,
+      item ? h("div", { class: "seg", role: "group", "aria-label": "סוג העדכון" },
+        h("button", { type: "button", class: "seg-btn" + (f.mode === "add" ? " seg-on" : ""), "aria-pressed": f.mode === "add" ? "true" : "false", onclick: () => { if (f.mode !== "add") f.opId = newId(); f.mode = "add"; if (!f.note || f.note === "ספירת מלאי") f.note = "תרומה"; render(false); } }, "קיבלנו עוד"),
+        h("button", { type: "button", class: "seg-btn" + (f.mode === "set" ? " seg-on" : ""), "aria-pressed": f.mode === "set" ? "true" : "false", onclick: () => { if (f.mode !== "set") f.opId = newId(); f.mode = "set"; if (!f.note || f.note === "תרומה") f.note = "ספירת מלאי"; render(false); } }, "ספירה: הסה״כ הוא")) : null,
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, isNew ? "כמות במחסן" : (f.mode === "add" ? "כמה הגיעו?" : "כמה יש בסה״כ?")),
+        h("input", { class: "field field-big", type: "text", inputmode: "numeric", "data-keep": "stqty", maxlength: "5", autocomplete: "off", value: f.qty, placeholder: "0", oninput: (e) => { f.qty = e.target.value.replace(/\D/g, "").slice(0, 5); e.target.value = f.qty; f.opId = newId(); render(false); } })),
+      preview,
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "הערה (לא חובה)"),
+        h("input", { class: "field", type: "text", "data-keep": "stnote", maxlength: "120", autocomplete: "off", value: f.note, placeholder: "לדוגמה: תרומה מעמותה", oninput: (e) => { f.note = e.target.value; } })),
+      f.error ? h("p", { class: "error", role: "alert" }, f.error) : null,
+      online ? null : h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, "צריך קליטה כדי לשמור.")),
+      scr.log && scr.log.length ? h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, "שינויים אחרונים"),
+        h("ul", { class: "list" }, scr.log.map((l) => h("li", { class: "row" },
+          h("span", { class: "row-main" },
+            h("span", { class: "row-title" }, (l.kind === "add" ? "+" + (l.new - l.old) : l.kind === "new" ? "נוסף · " + l.new : l.old + " ← " + l.new) + (l.note ? " · " + l.note : "")),
+            h("span", { class: "row-sub" }, (l.by || "") + " · " + timeLabel(l.time))))))) : null),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && !f.busy && !f.done && qty !== null && (isNew || f.mode === "set" || qty > 0) ? null : true, onclick: () => stockSave(scr, item) },
+        icon("check", 20), f.busy ? "שומר…" : (isNew ? "הוסף פריט" : "שמור"))));
+}
+
+async function loadStockLog(scr) {
+  scr.logLoading = true;
+  try {
+    const { status, data } = await api("/api/stock/" + scr.id + "/log");
+    if (status === 200) { scr.log = data.log; scr.logLoaded = true; if (current() === scr) render(false); }
+  } catch (e) { /* בלי רשת: ננסה שוב כשתחזור */ } finally { scr.logLoading = false; }
+}
+
+async function stockSave(scr, item) {
+  const f = scr.form;
+  const qty = parseInt(f.qty, 10);
+  if (isNaN(qty)) return;
+  let path, body;
+  if (!item) {
+    const name = cleanName(f.name);
+    if (name.length < 2) { f.error = "חסר שם פריט"; render(false); return; }
+    path = "/api/stock"; body = { name, qty, note: cleanName(f.note) || null, client_op_id: f.opId };
+  } else {
+    path = "/api/stock/" + item.id; body = { mode: f.mode, qty, note: cleanName(f.note) || null, client_op_id: f.opId };
+  }
+  if (qty > 100000) { f.error = "כמות גדולה מדי"; render(false); return; }
+  const res = await soldierCall(path, body, scr);
+  if (!res) return;
+  f.done = true;  // לא לאפשר שמירה נוספת עד שהמסך נסגר
+  await loadSnapshot();
+  toast(item ? item.name + ": הסה״כ עכשיו " + res.total : cleanName(f.name) + " נוסף למחסן");
+  back();
+}
+
 const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
-  battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit,
+  battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit,
 };
 
 /* ---------- מסך כניסה ---------- */

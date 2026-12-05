@@ -96,7 +96,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
             """SELECT sg.soldier_id, MAX(sg.created_at) AS last_at
                FROM signoffs sg WHERE sg.voided_at IS NULL GROUP BY sg.soldier_id"""
         )
-        last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() for r in cur.fetchall()}
+        last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() + "Z" for r in cur.fetchall()}
 
         shortages = []
         if include_stock:
@@ -194,10 +194,10 @@ def create_issue_signoff(client_op_id: str, soldier_id: int, items, method: str,
     conn = get_conn()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT id, personal_number FROM soldiers WHERE id = %s", (soldier_id,))
+        cur.execute("SELECT id, personal_number FROM soldiers WHERE id = %s AND is_active = 1", (soldier_id,))
         soldier = cur.fetchone()
         if not soldier:
-            raise SignoffError("החייל לא נמצא")
+            raise SignoffError("החייל לא נמצא (אולי הוסר מהמערכת)")
 
         # ספרות שלא תואמות למספר האישי השמור לא נדחות (הפעולה כבר קרתה בשטח),
         # אבל מסומנות לבדיקה. הטלפון בודק את זה מראש, כך שזה כמעט לא יקרה.
@@ -205,7 +205,8 @@ def create_issue_signoff(client_op_id: str, soldier_id: int, items, method: str,
         needs_review = method == "digits" and expected is not None and digits != expected
 
         cur.execute(
-            "SELECT id FROM equipment_types WHERE id = ANY(%s)", ([eid for eid, _ in items],)
+            "SELECT id FROM equipment_types WHERE id = ANY(%s) AND layer = 'personal' AND is_active = 1",
+            ([eid for eid, _ in items],)
         )
         known = {r["id"] for r in cur.fetchall()}
         if len(known) != len(items):

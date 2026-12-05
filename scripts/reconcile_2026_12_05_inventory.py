@@ -152,8 +152,13 @@ def main():
     print("\n=== דף ציוד פלוגתי ===")
     row(["פריט", "בדף", "במערכת", "איפה", "מה יקרה"])
     lines = []
+    # פריטים שמופיעים ברשימת ההחתמה המעודכנת לא נכנסים מול הגדוד, גם אם עוד לא קיימים במערכת
+    targeted = {norm(n) for t_name, t_aliases, _ in PERSONAL_TARGETS for n in [t_name] + t_aliases}
     for name, qty, aliases in SHEET_COMPANY:
         p = find(personal, name, aliases)
+        if not p and any(norm(n) in targeted for n in [name] + aliases):
+            row([name, qty, "אין", "החתמה לחיילים", "ייווצר ברשימת ההחתמה (למטה)"])
+            continue
         if p:
             diff = qty - p["total_quantity"]
             row([name, qty, p["total_quantity"], "החתמה לחיילים (" + p["name"] + ")",
@@ -240,15 +245,34 @@ def main():
     conn = get_conn()
     try:
         cur = conn.cursor()
+        cur.execute("SELECT to_regclass('stock_adjustments') IS NOT NULL AS ok")
+        has_log = cur.fetchone()["ok"]
+
+        def log(item_id, kind, old, new):
+            if has_log:
+                cur.execute(
+                    """INSERT INTO stock_adjustments (equipment_type_id, kind, old_total, new_total, note, performed_by_name)
+                       VALUES (%s, %s, %s, %s, %s, %s)""", (item_id, kind, old, new, FORM, "השוואת דפים"))
+
+        old_totals = {r["id"]: r["total_quantity"] for r in personal.values()}
         for item_id, target in updates:
             cur.execute("UPDATE equipment_types SET total_quantity = %s WHERE id = %s", (target, item_id))
+            log(item_id, "set", old_totals.get(item_id, 0), target)
         for name, target in creates:
             cur.execute(
-                "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'personal', %s)", (name, target))
+                "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'personal', %s) RETURNING id", (name, target))
+            log(cur.fetchone()["id"], "new", 0, target)
         if pairs and pairs.get("unit") != "זוג":
             # המעבר לזוגות קורה פעם אחת בלבד: מסומן ביחידה "זוג"
-            cur.execute("UPDATE current_holdings SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s", (pairs["id"],))
-            cur.execute("UPDATE shortages SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s", (pairs["id"],))
+            cur.execute("UPDATE current_holdings SET quantity = (quantity + 1) / 2 WHERE equipment_type_id = %s AND soldier_id IS NOT NULL", (pairs["id"],))
+            # חוסרים: כל דיווח הוא שורה נפרדת, אז מחשבים לכל חייל את הסכום ורק אז ממירים לזוגות
+            cur.execute(
+                """SELECT soldier_id, SUM(quantity) AS q, MIN(id) AS keep FROM shortages
+                   WHERE equipment_type_id = %s GROUP BY soldier_id""", (pairs["id"],))
+            for g in cur.fetchall():
+                cur.execute("DELETE FROM shortages WHERE equipment_type_id = %s AND soldier_id = %s AND id <> %s",
+                            (pairs["id"], g["soldier_id"], g["keep"]))
+                cur.execute("UPDATE shortages SET quantity = %s WHERE id = %s", ((int(g["q"]) + 1) // 2, g["keep"]))
             cur.execute("UPDATE equipment_types SET unit = 'זוג' WHERE id = %s", (pairs["id"],))
             print("✅ ברכיות הועברו לספירה בזוגות")
         conn.commit()
