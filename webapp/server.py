@@ -306,14 +306,16 @@ def soldier_remove(soldier_id: int, request: Request):
 
 class StockIn(BaseModel):
     mode: Literal["add", "set"] = "add"
-    qty: int = Field(ge=0, le=100000)
+    qty: int
     note: Optional[str] = Field(default=None, max_length=120)
+    client_op_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class StockNew(BaseModel):
     name: str = Field(max_length=80)
-    qty: int = Field(ge=0, le=100000)
+    qty: int
     note: Optional[str] = Field(default=None, max_length=120)
+    client_op_id: Optional[str] = Field(default=None, max_length=64)
 
 
 def _user_name(user: dict) -> str:
@@ -323,13 +325,13 @@ def _user_name(user: dict) -> str:
 @app.post("/api/stock")
 def stock_new(body: StockNew, request: Request):
     user = _admin(request)
-    return _admin_call(stock.create, body.name, body.qty, body.note, user["telegram_id"], _user_name(user))
+    return _admin_call(stock.create, body.name, body.qty, body.note, user["telegram_id"], _user_name(user), body.client_op_id)
 
 
 @app.post("/api/stock/{item_id}")
 def stock_adjust(item_id: int, body: StockIn, request: Request):
     user = _admin(request)
-    return _admin_call(stock.adjust, item_id, body.mode, body.qty, body.note, user["telegram_id"], _user_name(user))
+    return _admin_call(stock.adjust, item_id, body.mode, body.qty, body.note, user["telegram_id"], _user_name(user), body.client_op_id)
 
 
 @app.get("/api/stock/{item_id}/log")

@@ -16,6 +16,7 @@ def migrate():
         cur.execute("""
             CREATE TABLE IF NOT EXISTS stock_adjustments (
                 id                  SERIAL PRIMARY KEY,
+                client_op_id        TEXT UNIQUE,
                 equipment_type_id   INTEGER NOT NULL REFERENCES equipment_types(id),
                 kind                TEXT NOT NULL CHECK (kind IN ('add', 'set', 'new')),
                 old_total           INTEGER NOT NULL,

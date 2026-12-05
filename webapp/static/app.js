@@ -1120,12 +1120,8 @@ function screenWarehouse(scr) {
         h("span", null, h("i", { class: "wseg-key wseg-issued" }), "מוחתם"),
         h("span", null, h("i", { class: "wseg-key wseg-missing" }), "חסר"),
         h("span", null, h("i", { class: "wseg-key wseg-free" }), "במחסן")),
-      h("ul", { class: "list" }, items.map((i) => h(canEdit ? "li" : "li", {
-        class: "wrow" + (i.low ? " row-warn" : "") + (canEdit ? " wrow-btn" : ""),
-        role: canEdit ? "button" : null, tabindex: canEdit ? "0" : null,
-        onclick: canEdit ? () => go("stockedit", { id: i.id }) : null,
-        onkeydown: canEdit ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go("stockedit", { id: i.id }); } } : null,
-      },
+      h("ul", { class: "list" }, items.map((i) => h("li", { class: "wrow" + (i.low ? " row-warn" : "") },
+        canEdit ? h("button", { type: "button", class: "wrow-edit", "aria-label": "עדכון כמות: " + i.name, onclick: () => go("stockedit", { id: i.id }) }) : null,
         h("div", { class: "row-between" },
           h("span", { class: "row-title" }, i.name),
           h("span", { class: i.low ? "warn-text" : "" }, h("b", { class: "big-num-sm" }, String(Math.max(i.avail, 0))), " במחסן")),
@@ -1695,9 +1691,9 @@ function screenStockEdit(scr) {
   const item = isNew ? null : itemById(scr.id);
   if (!isNew && !item) return h("div", { class: "screen" }, topbar("הפריט לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר."));
   if (!scr.form) {
-    scr.form = { mode: "add", qty: "", note: isNew ? "" : "תרומה", name: "", error: "", busy: false };
-    if (!isNew && navigator.onLine) loadStockLog(scr);
+    scr.form = { mode: "add", qty: "", note: isNew ? "" : "תרומה", name: "", error: "", busy: false, opId: newId(), done: false };
   }
+  if (!isNew && !scr.logLoaded && !scr.logLoading && navigator.onLine) loadStockLog(scr);
   const f = scr.form;
   const online = navigator.onLine;
   const avail = item ? availableOf(item.id) : 0;
@@ -1723,11 +1719,11 @@ function screenStockEdit(scr) {
         h("span", { class: "sec small" }, "שם הפריט"),
         h("input", { class: "field", type: "text", "data-keep": "stname", maxlength: "80", autocomplete: "off", value: f.name, placeholder: "לדוגמה: כפפות טקטיות", oninput: (e) => { f.name = e.target.value; } })) : null,
       item ? h("div", { class: "seg", role: "group", "aria-label": "סוג העדכון" },
-        h("button", { type: "button", class: "seg-btn" + (f.mode === "add" ? " seg-on" : ""), "aria-pressed": f.mode === "add" ? "true" : "false", onclick: () => { f.mode = "add"; if (!f.note) f.note = "תרומה"; render(false); } }, "קיבלנו עוד"),
-        h("button", { type: "button", class: "seg-btn" + (f.mode === "set" ? " seg-on" : ""), "aria-pressed": f.mode === "set" ? "true" : "false", onclick: () => { f.mode = "set"; if (f.note === "תרומה") f.note = "ספירת מלאי"; render(false); } }, "ספירה: הסה״כ הוא")) : null,
+        h("button", { type: "button", class: "seg-btn" + (f.mode === "add" ? " seg-on" : ""), "aria-pressed": f.mode === "add" ? "true" : "false", onclick: () => { if (f.mode !== "add") f.opId = newId(); f.mode = "add"; if (!f.note || f.note === "ספירת מלאי") f.note = "תרומה"; render(false); } }, "קיבלנו עוד"),
+        h("button", { type: "button", class: "seg-btn" + (f.mode === "set" ? " seg-on" : ""), "aria-pressed": f.mode === "set" ? "true" : "false", onclick: () => { if (f.mode !== "set") f.opId = newId(); f.mode = "set"; if (!f.note || f.note === "תרומה") f.note = "ספירת מלאי"; render(false); } }, "ספירה: הסה״כ הוא")) : null,
       h("label", { class: "stack-sm" },
         h("span", { class: "sec small" }, isNew ? "כמות במחסן" : (f.mode === "add" ? "כמה הגיעו?" : "כמה יש בסה״כ?")),
-        h("input", { class: "field field-big", type: "text", inputmode: "numeric", "data-keep": "stqty", maxlength: "6", autocomplete: "off", value: f.qty, placeholder: "0", oninput: (e) => { f.qty = e.target.value.replace(/\D/g, ""); e.target.value = f.qty; render(false); } })),
+        h("input", { class: "field field-big", type: "text", inputmode: "numeric", "data-keep": "stqty", maxlength: "5", autocomplete: "off", value: f.qty, placeholder: "0", oninput: (e) => { f.qty = e.target.value.replace(/\D/g, "").slice(0, 5); e.target.value = f.qty; f.opId = newId(); render(false); } })),
       preview,
       h("label", { class: "stack-sm" },
         h("span", { class: "sec small" }, "הערה (לא חובה)"),
@@ -1741,15 +1737,16 @@ function screenStockEdit(scr) {
             h("span", { class: "row-title" }, (l.kind === "add" ? "+" + (l.new - l.old) : l.kind === "new" ? "נוסף · " + l.new : l.old + " ← " + l.new) + (l.note ? " · " + l.note : "")),
             h("span", { class: "row-sub" }, (l.by || "") + " · " + timeLabel(l.time))))))) : null),
     h("footer", { class: "footer" },
-      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && !f.busy && qty !== null && (isNew || f.mode === "set" || qty > 0) ? null : true, onclick: () => stockSave(scr, item) },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && !f.busy && !f.done && qty !== null && (isNew || f.mode === "set" || qty > 0) ? null : true, onclick: () => stockSave(scr, item) },
         icon("check", 20), f.busy ? "שומר…" : (isNew ? "הוסף פריט" : "שמור"))));
 }
 
 async function loadStockLog(scr) {
+  scr.logLoading = true;
   try {
     const { status, data } = await api("/api/stock/" + scr.id + "/log");
-    if (status === 200) { scr.log = data.log; if (current() === scr) render(false); }
-  } catch (e) { /* בלי רשת: בלי יומן */ }
+    if (status === 200) { scr.log = data.log; scr.logLoaded = true; if (current() === scr) render(false); }
+  } catch (e) { /* בלי רשת: ננסה שוב כשתחזור */ } finally { scr.logLoading = false; }
 }
 
 async function stockSave(scr, item) {
@@ -1760,12 +1757,14 @@ async function stockSave(scr, item) {
   if (!item) {
     const name = cleanName(f.name);
     if (name.length < 2) { f.error = "חסר שם פריט"; render(false); return; }
-    path = "/api/stock"; body = { name, qty, note: cleanName(f.note) || null };
+    path = "/api/stock"; body = { name, qty, note: cleanName(f.note) || null, client_op_id: f.opId };
   } else {
-    path = "/api/stock/" + item.id; body = { mode: f.mode, qty, note: cleanName(f.note) || null };
+    path = "/api/stock/" + item.id; body = { mode: f.mode, qty, note: cleanName(f.note) || null, client_op_id: f.opId };
   }
+  if (qty > 100000) { f.error = "כמות גדולה מדי"; render(false); return; }
   const res = await soldierCall(path, body, scr);
   if (!res) return;
+  f.done = true;  // לא לאפשר שמירה נוספת עד שהמסך נסגר
   await loadSnapshot();
   toast(item ? item.name + ": הסה״כ עכשיו " + res.total : cleanName(f.name) + " נוסף למחסן");
   back();

@@ -76,6 +76,12 @@ switch_to() {
   log "compiling"
   "$VENV/bin/python" -m compileall -q -x '/\.venv/' . >/dev/null || return 1
 
+  # מיגרציות האפליקציה: מוסיפות בלבד ובטוחות להרצה חוזרת, אז מריצים בכל עדכון
+  if [[ -f scripts/run_app_migrations.py && " ${SERVICES} " == *" management-webapp "* ]]; then
+    log "running app migrations"
+    "$VENV/bin/python" scripts/run_app_migrations.py >/dev/null || return 1
+  fi
+
   restart_and_check
 }
 

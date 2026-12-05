@@ -15,15 +15,26 @@ def _note(note: Optional[str]) -> Optional[str]:
     return note or None
 
 
-def _log(cur, item_id, kind, old, new, note, tg, name):
+def _log(cur, item_id, kind, old, new, note, tg, name, op_id=None):
     cur.execute(
-        """INSERT INTO stock_adjustments (equipment_type_id, kind, old_total, new_total, note, performed_by_tg_id, performed_by_name)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (item_id, kind, old, new, note, str(tg), name),
+        """INSERT INTO stock_adjustments (client_op_id, equipment_type_id, kind, old_total, new_total, note,
+                                          performed_by_tg_id, performed_by_name)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (op_id, item_id, kind, old, new, note, str(tg), name),
     )
 
 
-def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name: str) -> dict:
+def _seen(cur, op_id):
+    """לחיצה כפולה או שליחה חוזרת אחרי שהתשובה אבדה: אותו מזהה לא נרשם פעמיים."""
+    if not op_id:
+        return None
+    cur.execute("SELECT equipment_type_id FROM stock_adjustments WHERE client_op_id = %s", (op_id,))
+    row = cur.fetchone()
+    return row["equipment_type_id"] if row else None
+
+
+def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name: str,
+           op_id: Optional[str] = None) -> dict:
     if mode not in ("add", "set"):
         raise SignoffError("פעולה לא מוכרת")
     if not isinstance(qty, int) or qty < 0 or qty > MAX_TOTAL or (mode == "add" and qty == 0):
@@ -31,6 +42,9 @@ def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name
     conn = get_conn()
     try:
         cur = conn.cursor()
+        if _seen(cur, op_id):
+            cur.execute("SELECT total_quantity FROM equipment_types WHERE id = %s", (item_id,))
+            return {"total": cur.fetchone()["total_quantity"], "duplicate": True}
         cur.execute(
             "SELECT id, total_quantity FROM equipment_types WHERE id = %s AND layer = 'personal' AND is_active = 1 FOR UPDATE",
             (item_id,),
@@ -44,7 +58,7 @@ def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name
             raise SignoffError("כמות לא תקינה")
         if new != old:
             cur.execute("UPDATE equipment_types SET total_quantity = %s WHERE id = %s", (new, item_id))
-            _log(cur, item_id, mode, old, new, _note(note), tg, name)
+            _log(cur, item_id, mode, old, new, _note(note), tg, name, op_id)
         conn.commit()
         return {"total": new}
     except Exception:
@@ -54,7 +68,7 @@ def adjust(item_id: int, mode: str, qty: int, note: Optional[str], tg: str, name
         conn.close()
 
 
-def create(name_: str, qty: int, note: Optional[str], tg: str, name: str) -> dict:
+def create(name_: str, qty: int, note: Optional[str], tg: str, name: str, op_id: Optional[str] = None) -> dict:
     item = " ".join((name_ or "").split())
     if len(item) < 2 or len(item) > 80:
         raise SignoffError("שם פריט לא תקין")
@@ -63,13 +77,18 @@ def create(name_: str, qty: int, note: Optional[str], tg: str, name: str) -> dic
     conn = get_conn()
     try:
         cur = conn.cursor()
+        prev = _seen(cur, op_id)
+        if prev:
+            return {"id": prev, "duplicate": True}
+        # נעילה קצרה: שני מכשירים שמוסיפים את אותו שם באותו רגע לא ייצרו שני פריטים
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('stock_create'))")
         cur.execute("SELECT 1 FROM equipment_types WHERE name = %s AND layer = 'personal' AND is_active = 1", (item,))
         if cur.fetchone():
             raise SignoffError("כבר יש פריט בשם הזה")
         cur.execute(
             "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'personal', %s) RETURNING id", (item, qty))
         item_id = cur.fetchone()["id"]
-        _log(cur, item_id, "new", 0, qty, _note(note), tg, name)
+        _log(cur, item_id, "new", 0, qty, _note(note), tg, name, op_id)
         conn.commit()
         return {"id": item_id}
     except Exception:
