@@ -119,6 +119,13 @@ Side menu and soldier management:
 
 Manual stock updates (`full` and `mefaleg`): tap an item in the warehouse screen to add a donation ("קיבלנו עוד"), set the counted total, or add a new item. Every change is logged in `stock_adjustments` with who, when and a note (`db/stock.py`, `/api/stock`).
 
+Return and shortage for soldiers (phase 4), from the soldier card, `full` only, works offline:
+
+- **Return ("זיכוי"):** pick items and quantities, and they go back from the soldier to the warehouse.
+- **Report shortage ("דיווח חוסר"):** the item comes off the soldier and opens a shortage.
+- **Shortage found ("נמצא? סגירת חוסר"):** closes the open shortage, and the item counts as back in the warehouse.
+- **Undo** of any of these writes reverse rows and marks the action voided. `soldier_ops` table, `db/soldier_ops.py`; `transactions.soldier_op_id` links history rows.
+
 Migrations: `scripts/run_app_migrations.py` runs all app migrations in order. They only add tables and columns and are safe to run again. `deploy/deploy.sh` runs it on every update and `deploy/webapp-setup.sh service` runs it on setup.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.
