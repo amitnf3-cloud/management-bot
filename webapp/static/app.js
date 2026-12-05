@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.7.0";
+const APP_VERSION = "0.8.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -332,6 +332,7 @@ function render(scrollTop) {
   const scr = current();
   const fn = SCREENS[scr.name] || SCREENS.home;
   const root = $("view-main");
+  document.body.classList.toggle("is-desk", scr.name === "desk");
   const keepFocus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.keep;
   root.replaceChildren(fn(scr));
   if (keepFocus) {
@@ -393,9 +394,10 @@ function screenHome() {
       search),
     h("main", { class: "stack pad" },
       canSign
-        ? h("button", { type: "button", class: "tile tile-go", onclick: () => go("pick", { mode: "issue" }) },
+        ? h("button", { type: "button", class: "tile tile-go", onclick: () => go(isWide() ? "desk" : "pick", { mode: "issue" }) },
             icon("down", 30),
-            h("span", { class: "tile-text" }, h("span", { class: "tile-title" }, "החתמה"), h("span", { class: "tile-sub" }, "ציוד יוצא לחייל")))
+            h("span", { class: "tile-text" }, h("span", { class: "tile-title" }, isWide() ? "עמדת החתמה" : "החתמה"),
+              h("span", { class: "tile-sub" }, isWide() ? "חיפוש, סל ואישור במסך אחד, מהמקלדת" : "ציוד יוצא לחייל")))
         : h("div", { class: "card soft" }, "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
       h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
         icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
@@ -784,6 +786,22 @@ function encodeSignature(strokes) {
   return strokes.map((st) => st.map(([x, y]) => x + "," + y).join(" ")).join(";");
 }
 
+/* טופס החתמה לתור. משותף לטלפון ולעמדת המחשב. */
+function issueOp(soldierId, b, method, strokes, digits) {
+  return {
+    client_op_id: newId(),
+    type: "issue",
+    soldier_id: soldierId,
+    items: Array.from(b.items, ([id, qty]) => ({ id, qty })),
+    method,
+    signature: method === "signature" ? encodeSignature(strokes) : null,
+    digits: method === "digits" ? digits : null,
+    client_time: new Date().toISOString(),
+    status: "pending",
+    kits: Array.from(b.kits),
+  };
+}
+
 async function submitSignoff() {
   const scr = current();
   const s = soldierById(scr.id);
@@ -800,18 +818,7 @@ async function submitSignoff() {
     }
   } else if (!sig.strokes.length) return;
 
-  const op = {
-    client_op_id: newId(),
-    type: "issue",
-    soldier_id: s.id,
-    items: Array.from(b.items, ([id, qty]) => ({ id, qty })),
-    method: sig.mode,
-    signature: sig.mode === "signature" ? encodeSignature(sig.strokes) : null,
-    digits: sig.mode === "digits" ? sig.digits : null,
-    client_time: new Date().toISOString(),
-    status: "pending",
-    kits: Array.from(b.kits),
-  };
+  const op = issueOp(s.id, b, sig.mode, sig.strokes, sig.digits);
   await db.putOp(op);
   state.ops.push(op);
   state.basket = null;
@@ -960,7 +967,7 @@ async function sync(manual) {
 
 /* בונה מחדש את המסך הנוכחי, חוץ ממסך החתימה (לא מוחקים לחייל את מה שצייר) */
 function refreshCurrent() {
-  if (current().name === "sign") refreshNet();
+  if (current().name === "sign" || (current().name === "desk" && state.desk && state.desk.drawing)) refreshNet();
   else render(false);
 }
 
@@ -1591,6 +1598,7 @@ function openMenu() {
     h("div", { class: "drawer-body" },
       nav("box", "בית", "home"),
       u.can_sign_soldiers ? nav("down", "החתמה", "pick", { mode: "issue" }) : nav("search", "חיפוש חייל", "pick", { mode: "view" }),
+      u.can_sign_soldiers && isWide() ? nav("file", "עמדת החתמה (מחשב)", "desk") : null,
       h("span", { class: "drawer-sec" }, "דוחות"),
       nav("chart", "כל הדוחות", "reports"),
       nav(null, "דוח מחלקה", "platoon", {}, true),
@@ -1929,6 +1937,7 @@ const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
   battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit, soldierop: screenSoldierOp,
+  desk: screenDesk,
 };
 
 /* ---------- מסך כניסה ---------- */
