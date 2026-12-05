@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth, battalion, signoffs, soldiers_admin, stock
+from db import app_auth, battalion, signoffs, soldier_ops, soldiers_admin, stock
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -146,7 +146,7 @@ class BattalionLine(BaseModel):
 
 class Op(BaseModel):
     client_op_id: str = Field(min_length=8, max_length=64)
-    type: Literal["issue", "void", "battalion", "battalion_void"]
+    type: Literal["issue", "void", "battalion", "battalion_void", "soldier_op", "soldier_op_void"]
     client_time: Optional[datetime] = None
     # issue
     soldier_id: Optional[int] = None
@@ -157,7 +157,7 @@ class Op(BaseModel):
     # void / battalion_void
     target_client_op_id: Optional[str] = Field(default=None, max_length=64)
     # battalion
-    kind: Optional[Literal["issue", "return"]] = None
+    kind: Optional[Literal["issue", "return", "shortage", "found"]] = None
     lines: Optional[List[BattalionLine]] = Field(default=None, max_length=200)
     holder_id: Optional[int] = None
     holder_name: Optional[str] = Field(default=None, max_length=80)
@@ -214,6 +214,7 @@ def snapshot(request: Request):
                                  include_stock=_can_edit(user))
     if _can_edit(user):
         data["battalion"] = battalion.get_battalion_snapshot(user["telegram_id"])
+    data["my_soldier_ops"] = soldier_ops.get_my_ops(user["telegram_id"]) if _can_sign_soldiers(user) else []
     data["me"] = _public_user(user)
     return data
 
@@ -232,7 +233,16 @@ def _run_op(op: Op, user: dict) -> dict:
         return battalion.record(op.client_op_id, op.kind, [ln.model_dump() for ln in op.lines], op.holder_id,
                                 op.holder_name, op.form_number, user["telegram_id"], name, op.client_time)
     if not _can_sign_soldiers(user):
-        raise signoffs.SignoffError("רק הרשאה מלאה יכולה להחתים חיילים")
+        raise signoffs.SignoffError("רק הרשאה מלאה יכולה לעדכן ציוד של חיילים")
+    if op.type == "soldier_op_void":
+        if not op.target_client_op_id:
+            raise signoffs.SignoffError("חסרה פעולה לביטול")
+        return soldier_ops.void(op.target_client_op_id, op.client_op_id, user["telegram_id"], name)
+    if op.type == "soldier_op":
+        if op.soldier_id is None or not op.items or op.kind not in ("return", "shortage", "found"):
+            raise signoffs.SignoffError("פעולה חסרה")
+        return soldier_ops.record(op.client_op_id, op.kind, op.soldier_id, [i.model_dump() for i in op.items],
+                                  user["telegram_id"], name, op.client_time)
     if op.type == "issue":
         if op.soldier_id is None or not op.items or not op.method:
             raise signoffs.SignoffError("טופס חסר")

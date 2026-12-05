@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.7.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -203,6 +203,11 @@ function holdingsOf(soldierId) {
       if (target && target.soldier_id === soldierId && target.items) {
         for (const it of target.items) base[it.id] = Math.max(0, (base[it.id] || 0) - it.qty);
       }
+    } else if (op.type === "soldier_op" && op.soldier_id === soldierId && op.kind !== "found") {
+      for (const it of op.items) base[it.id] = Math.max(0, (base[it.id] || 0) - it.qty);
+    } else if (op.type === "soldier_op_void") {
+      const t = soldierOpById(op.target_client_op_id);
+      if (t && t.soldier_id === soldierId && t.kind !== "found") for (const it of t.items) base[it.id] = (base[it.id] || 0) + it.qty;
     }
   }
   const out = [];
@@ -219,14 +224,27 @@ function availableOf(itemId) {
   let avail = item.available;
   for (const op of overlayOps()) {
     if (op.type === "issue") for (const it of op.items) if (it.id === itemId) avail -= it.qty;
+    // זיכוי ו"נמצא" מחזירים למחסן. דיווח חוסר לא משנה את מה שבמחסן.
+    if (op.type === "soldier_op" && op.kind !== "shortage") for (const it of op.items) if (it.id === itemId) avail += it.qty;
+    if (op.type === "soldier_op_void") {
+      const t = soldierOpById(op.target_client_op_id);
+      if (t && t.kind !== "shortage") for (const it of t.items) if (it.id === itemId) avail -= it.qty;
+    }
   }
   return avail;
 }
 
+/* זיכוי / חוסר / נמצא: מהתור המקומי או מהשרת */
+function soldierOpById(id) {
+  return state.ops.find((o) => o.client_op_id === id && o.type === "soldier_op")
+    || ((state.snap && state.snap.my_soldier_ops) || []).find((o) => o.client_op_id === id) || null;
+}
+const SOP_LABEL = { return: "זיכוי", shortage: "דיווח חוסר", found: "חוסר נמצא" };
+
 function pendingCount() { return state.ops.filter((o) => o.status === "pending").length; }
 
 function isVoided(clientOpId) {
-  return state.ops.some((o) => o.type === "void" && o.target_client_op_id === clientOpId && o.status !== "rejected");
+  return state.ops.some((o) => (o.type === "void" || o.type === "soldier_op_void") && o.target_client_op_id === clientOpId && o.status !== "rejected");
 }
 
 /* הפעולות האחרונות שלי: מהשרת ומהתור המקומי */
@@ -247,6 +265,22 @@ function recentActivity() {
     rows.push({
       id: s.client_op_id, soldier_id: s.soldier_id, time: s.time, units: s.units, kinds: s.kinds,
       status: "saved", voided: s.voided || isVoided(s.client_op_id), local: null,
+    });
+  }
+  for (const op of state.ops.filter((o) => o.type === "soldier_op")) {
+    seen.add(op.client_op_id);
+    rows.push({
+      id: op.client_op_id, soldier_id: op.soldier_id, time: op.client_time, kind: op.kind,
+      units: op.items.reduce((n, i) => n + i.qty, 0), kinds: op.items.length,
+      status: op.status, error: op.error, voided: isVoided(op.client_op_id), local: op,
+    });
+  }
+  for (const o of (state.snap && state.snap.my_soldier_ops) || []) {
+    if (seen.has(o.client_op_id)) continue;
+    rows.push({
+      id: o.client_op_id, soldier_id: o.soldier_id, time: o.time, kind: o.kind,
+      units: o.items.reduce((n, i) => n + i.qty, 0), kinds: o.items.length,
+      status: "saved", voided: o.voided || isVoided(o.client_op_id), local: null,
     });
   }
   return rows.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 8);
@@ -369,7 +403,7 @@ function screenHome() {
       batData() ? h("button", { type: "button", class: "tile-sm", onclick: () => go("battalion") },
         icon("box", 24), h("span", { class: "tile-text" }, h("b", null, "מול הגדוד"), h("span", { class: "row-sub" }, "מה חתום מול הגדוד ואצל מי, חתמנו וזיכינו")),
         icon("chev", 20, "chev")) : null,
-      h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי ודיווח חוסר לחיילים נשארים בינתיים בבוט. הם יגיעו לכאן בשלבים הבאים.")),
+      h("p", { class: "note" }, icon("info", 18), h("span", null, "הכל עובד גם בלי קליטה. פעולות נשמרות בטלפון ונשלחות כשהקליטה חוזרת.")),
       recentIds.length ? h("section", { class: "stack-sm" },
         h("h2", { class: "sec" }, "חיילים אחרונים"),
         h("div", { class: "chips" }, recentIds.map((id) => {
@@ -397,10 +431,10 @@ function activityRow(r) {
   return h("li", { class: "row" },
     h("span", { class: "dot " + dot, "aria-hidden": "true" }),
     h("span", { class: "row-main" },
-      h("span", { class: "row-title" }, "החתמה ← " + name),
+      h("span", { class: "row-title" }, (r.kind ? SOP_LABEL[r.kind] + " · " : "החתמה ← ") + name),
       h("span", { class: "row-sub" }, r.kinds + " סוגים, " + r.units + " יח׳ · " + sub + " · " + timeLabel(r.time))),
     !r.voided && r.status !== "rejected"
-      ? h("button", { type: "button", class: "btn-link", onclick: () => confirmVoid(r.id, name) }, "ביטול")
+      ? h("button", { type: "button", class: "btn-link", onclick: () => (r.kind ? confirmSoldierOpVoid(r.id, r.kind, name) : confirmVoid(r.id, name)) }, "ביטול")
       : null);
 }
 
@@ -490,8 +524,11 @@ function screenSoldier(scr) {
         h("div", { class: "stat" }, h("b", null, String(held.length)), h("span", null, "סוגי פריטים")),
         h("div", { class: "stat" }, h("b", null, String(units)), h("span", null, "יחידות")),
         h("div", { class: "stat" }, h("b", { class: "stat-sm" }, last ? dateLabel(last) : "—"), h("span", null, "טופס אחרון")))),
-    canSign ? h("div", { class: "pad-x actions" },
-      h("button", { type: "button", class: "btn btn-primary btn-xl grow", onclick: () => startIssue(s.id, false) }, icon("plus", 20), "החתמה")) : null,
+    canSign ? h("div", { class: "pad-x actions stack-sm" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl grow", onclick: () => startIssue(s.id, false) }, icon("plus", 20), "החתמה"),
+      held.length ? h("div", { class: "two" },
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => startSoldierOp(s.id, "return") }, icon("undo", 18), "זיכוי"),
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => startSoldierOp(s.id, "shortage") }, icon("warn", 18), "דיווח חוסר")) : null) : null,
     h("main", { class: "stack-sm pad" },
       h("h2", { class: "sec" }, "חתום כרגע על"),
       held.length ? h("ul", { class: "list" },
@@ -503,10 +540,12 @@ function screenSoldier(scr) {
       (() => {
         const sh = state.snap.has_stock ? (shortagesBySoldier().get(s.id) || []) : [];
         return sh.length ? h("section", { class: "stack-sm" },
-          h("h2", { class: "sec" }, "חוסרים פתוחים"),
+          h("div", { class: "row-between" },
+            h("h2", { class: "sec" }, "חוסרים פתוחים"),
+            canSign ? h("button", { type: "button", class: "btn-link", onclick: () => startSoldierOp(s.id, "found") }, "נמצא? סגירת חוסר") : null),
           h("div", { class: "chips" }, sh.map((x) => h("span", { class: "ichip ichip-danger" }, x.name + (x.qty > 1 ? " " + x.qty : ""))))) : null;
       })(),
-      canSign ? h("p", { class: "note" }, icon("info", 18), h("span", null, "זיכוי ודיווח חוסר לחייל: בינתיים דרך הבוט.")) : null));
+      canSign ? soldierRecentOps(s) : null));
 }
 
 /* ---------- מסך 4: בחירת ציוד (סל) ---------- */
@@ -876,6 +915,7 @@ async function voidSignoff(clientOpId, local) {
 function wireOp(o) {
   const out = { client_op_id: o.client_op_id, type: o.type, client_time: o.client_time };
   if (o.type === "issue") Object.assign(out, { soldier_id: o.soldier_id, items: o.items, method: o.method, signature: o.signature, digits: o.digits });
+  else if (o.type === "soldier_op") Object.assign(out, { kind: o.kind, soldier_id: o.soldier_id, items: o.items });
   else if (o.type === "battalion") Object.assign(out, { kind: o.kind, holder_id: o.holder_id, holder_name: o.holder_name, form_number: o.form_number, lines: o.lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty } : { item_name: l.item_name, qty: l.qty })) });
   else out.target_client_op_id = o.target_client_op_id;
   return out;
@@ -977,11 +1017,23 @@ async function logout() {
 
 /* ===================== דוחות ===================== */
 function shortagesBySoldier() {
+  const qty = new Map();  // "soldier:item" -> כמות
+  const add = (sid, iid, d) => { const k = sid + ":" + iid; qty.set(k, Math.max(0, (qty.get(k) || 0) + d)); };
+  for (const sh of state.snap.shortages || []) add(sh.soldier_id, sh.item_id, sh.qty);
+  for (const op of overlayOps()) {
+    if (op.type === "soldier_op" && op.kind !== "return") for (const it of op.items) add(op.soldier_id, it.id, op.kind === "shortage" ? it.qty : -it.qty);
+    if (op.type === "soldier_op_void") {
+      const t = soldierOpById(op.target_client_op_id);
+      if (t && t.kind !== "return") for (const it of t.items) add(t.soldier_id, it.id, t.kind === "shortage" ? -it.qty : it.qty);
+    }
+  }
   const map = new Map();
-  for (const sh of state.snap.shortages || []) {
-    if (!map.has(sh.soldier_id)) map.set(sh.soldier_id, []);
-    const item = itemById(sh.item_id);
-    map.get(sh.soldier_id).push({ id: sh.item_id, name: item ? item.name : "פריט", qty: sh.qty });
+  for (const [k, q] of qty) {
+    if (q <= 0) continue;
+    const [sid, iid] = k.split(":").map(Number);
+    if (!map.has(sid)) map.set(sid, []);
+    const item = itemById(iid);
+    map.get(sid).push({ id: iid, name: item ? item.name : "פריט", qty: q });
   }
   return map;
 }
@@ -1154,7 +1206,7 @@ function screenShortages() {
               h("span", { class: "row-title" }, r.s.name),
               h("span", { class: "row-sub" }, r.sh.map((x) => x.name + (x.qty > 1 ? " " + x.qty : "")).join(", "))),
             icon("chev", 20, "chev"))))))) : h("p", { class: "card muted center" }, "אין חוסרים פתוחים."),
-      h("p", { class: "note" }, icon("info", 18), h("span", null, "דיווח חוסר וביטולו: בינתיים דרך הבוט.")),
+      h("p", { class: "note" }, icon("info", 18), h("span", null, "דיווח חוסר וסגירה שלו: מכרטיס החייל.")),
       offlineDataNote()));
 }
 
@@ -1772,10 +1824,111 @@ async function stockSave(scr, item) {
   back();
 }
 
+/* ===================== זיכוי, דיווח חוסר, נמצא ===================== */
+function startSoldierOp(soldierId, kind) {
+  state.sop = { soldierId, kind, qty: new Map(), busy: false };
+  go("soldierop", { id: soldierId, kind });
+}
+
+function soldierRecentOps(s) {
+  const rows = recentActivity().filter((r) => r.soldier_id === s.id).slice(0, 4);
+  if (!rows.length) return null;
+  return h("section", { class: "stack-sm" },
+    h("h2", { class: "sec" }, "פעולות אחרונות שלי לחייל"),
+    h("ul", { class: "list" }, rows.map(activityRow)));
+}
+
+function screenSoldierOp(scr) {
+  const s = soldierById(scr.id);
+  const b = state.sop;
+  if (!s || !b || b.soldierId !== s.id || !state.user.can_sign_soldiers) return screenHome();
+  const kind = b.kind;
+  const source = kind === "found" ? (shortagesBySoldier().get(s.id) || []) : holdingsOf(s.id);
+  const first = s.name.split(" ")[0];
+  const title = { return: "מה " + first + " מחזיר?", shortage: "מה חסר ל" + first + "?", found: "מה נמצא?" }[kind];
+  const sub = { return: "זיכוי · חוזר למחסן", shortage: "דיווח חוסר · לא חוזר למחסן", found: "סגירת חוסר · חוזר למחסן" }[kind];
+  const set = (id, q, max) => { q = Math.max(0, Math.min(q, max)); if (q) b.qty.set(id, q); else b.qty.delete(id); render(false); };
+  let units = 0;
+  for (const q of b.qty.values()) units += q;
+  const allOn = source.length && source.every((x) => b.qty.get(x.id) === x.qty);
+
+  return h("div", { class: "screen screen-footer" },
+    topbar(title, sub, { noMenu: true }),
+    h("main", { class: "stack pad" },
+      source.length ? h("div", { class: "row-between" },
+        h("span", { class: "muted" }, kind === "found" ? "חוסרים פתוחים של " + s.name : s.name + " חתום על"),
+        kind !== "shortage" ? h("button", {
+          type: "button", class: "btn-link",
+          onclick: () => { if (allOn) b.qty.clear(); else for (const x of source) b.qty.set(x.id, x.qty); render(false); },
+        }, allOn ? "נקה הכל" : "בחר הכל") : null) : null,
+      source.length ? h("ul", { class: "list" }, source.map((x) => {
+        const q = b.qty.get(x.id) || 0;
+        return h("li", { class: "row basket-row" + (q ? " row-on" : "") },
+          h("button", { type: "button", class: "row-main row-pick", "aria-pressed": q ? "true" : "false", onclick: () => set(x.id, q ? 0 : x.qty, x.qty) },
+            h("span", { class: "row-title" }, x.name),
+            h("span", { class: "row-sub" }, (kind === "found" ? "חסר " : "רשום עליו ") + x.qty)),
+          h("span", { class: "stepper" },
+            h("button", { type: "button", class: "step-btn", "aria-label": "הפחת " + x.name, disabled: q ? null : true, onclick: () => set(x.id, q - 1, x.qty) }, icon("minus", 20)),
+            h("span", { class: "step-val", "aria-live": "polite" }, String(q)),
+            h("button", { type: "button", class: "step-btn step-plus", "aria-label": "הוסף " + x.name, disabled: q < x.qty ? null : true, onclick: () => set(x.id, q + 1, x.qty) }, icon("plus", 20))));
+      })) : h("p", { class: "card muted center" }, kind === "found" ? "אין חוסרים פתוחים." : "החייל לא חתום על ציוד."),
+      h("p", { class: "note" }, icon("info", 18), h("span", null,
+        kind === "shortage" ? "הפריט יורד מהחייל ונרשם כחסר. אם יימצא, סוגרים את החוסר מכרטיס החייל."
+          : kind === "found" ? "החוסר נסגר והפריט חוזר למחסן."
+            : "הציוד יורד מהחייל וחוזר למחסן. אפשר לבטל אחר כך."))),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-xl btn-split " + (kind === "shortage" ? "btn-danger-solid" : "btn-primary"), disabled: units && !b.busy ? null : true, onclick: submitSoldierOp },
+        h("span", null, { return: "שמור זיכוי", shortage: "דווח חוסר", found: "סגור חוסר" }[kind]),
+        units ? h("span", { class: "badge" }, units + " יח׳ · " + b.qty.size + " סוגים") : null)));
+}
+
+async function submitSoldierOp() {
+  const b = state.sop;
+  if (!b || b.busy || !b.qty.size) return;
+  b.busy = true;
+  const s = soldierById(b.soldierId);
+  const op = {
+    client_op_id: newId(), type: "soldier_op", kind: b.kind, soldier_id: b.soldierId,
+    items: Array.from(b.qty, ([id, qty]) => ({ id, qty })), client_time: new Date().toISOString(), status: "pending",
+  };
+  await db.putOp(op);
+  state.ops.push(op);
+  state.sop = null;
+  const units = op.items.reduce((n, i) => n + i.qty, 0);
+  toast(SOP_LABEL[op.kind] + ": " + units + " יח׳ · " + (s ? s.name : "") + (navigator.onLine ? "" : " · יישלח כשתחזור קליטה"));
+  if (navigator.vibrate) navigator.vibrate(20);
+  back();
+  sync();
+}
+
+function confirmSoldierOpVoid(clientOpId, kind, name) {
+  if (!window.confirm("לבטל את ה" + SOP_LABEL[kind] + " ל" + name + "? הביטול נרשם בהיסטוריה.")) return;
+  const local = state.ops.find((o) => o.client_op_id === clientOpId);
+  soldierOpVoid(clientOpId, local);
+}
+
+async function soldierOpVoid(clientOpId, local) {
+  if (local && local.status === "pending" && !local.sent && !state.syncing) {
+    local.status = "cancelled";
+    await db.putOp(local);
+    const v = { client_op_id: newId(), type: "soldier_op_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "saved", local_only: true, synced_at: 0 };
+    await db.putOp(v);
+    state.ops.push(v);
+    toast("בוטל. הפעולה לא נשלחה לשרת.");
+  } else {
+    const v = { client_op_id: newId(), type: "soldier_op_void", target_client_op_id: clientOpId, client_time: new Date().toISOString(), status: "pending" };
+    await db.putOp(v);
+    state.ops.push(v);
+    toast(navigator.onLine ? "מבטל…" : "הביטול שמור בטלפון ויישלח כשתחזור קליטה.");
+    sync();
+  }
+  render(false);
+}
+
 const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
-  battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit,
+  battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit, soldierop: screenSoldierOp,
 };
 
 /* ---------- מסך כניסה ---------- */

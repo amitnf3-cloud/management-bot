@@ -13,6 +13,7 @@ MIGRATIONS = [
     "migrate_2026_12_04_signoffs.py",
     "migrate_2026_12_04_battalion.py",
     "migrate_2026_12_05_stock_log.py",
+    "migrate_2026_12_05_soldier_ops.py",
 ]
 
 
