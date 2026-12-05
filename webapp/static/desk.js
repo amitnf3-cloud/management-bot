@@ -121,6 +121,7 @@ function deskListCol(d) {
       type: "button", class: "desk-person" + (i === d.hi ? " desk-hi" : "") + (s.id === d.sel ? " desk-sel" : ""),
       onclick: () => deskSelect(s.id),
     },
+      h("span", { class: "desk-av" + (held ? " desk-av-ok" : ""), "aria-hidden": "true" }, held ? icon("check", 16) : initials(s.name)),
       h("span", { class: "row-main" },
         h("span", { class: "desk-pname" }, s.name),
         h("span", { class: "row-sub" }, shortPlatoon(platoonName(s.platoon_id)) + (held ? " · " + held + " פריטים" : ""))),
@@ -144,13 +145,7 @@ function deskListCol(d) {
 /* ---------- עמודה 2: החייל והסל ---------- */
 function deskBasketCol(d) {
   const s = soldierById(d.sel);
-  if (!s) {
-    return h("section", { class: "desk-col desk-empty", "aria-label": "סל" },
-      h("div", { class: "stack-sm center" },
-        icon("search", 36),
-        h("h2", null, "בחר חייל מהרשימה"),
-        h("p", { class: "muted" }, "מקלידים שם או ספרות מהמספר האישי, חצים למעלה ולמטה, ואנטר.")));
-  }
+  if (!s) return deskOverview(d);
   const b = state.basket;
   const held = holdingsOf(s.id);
   const sh = state.snap.has_stock ? (shortagesBySoldier().get(s.id) || []) : [];
@@ -224,6 +219,42 @@ function deskBasketCol(d) {
       rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "muted center" }, "הסל ריק. בחר ערכה או הקלד פריט.")));
 }
 
+/* כשאין חייל נבחר: מצב ההחתמה לפי מחלקה והחתמות אחרונות */
+function deskOverview(d) {
+  const rows = state.snap.platoons.map((p) => {
+    const mates = state.snap.soldiers.filter((x) => x.platoon_id === p.id);
+    const signed = mates.filter((x) => holdingsOf(x.id).length > 0).length;
+    return { p, signed, all: mates.length };
+  }).filter((r) => r.all > 0);
+  const recent = recentActivity().filter((r) => !r.kind).slice(0, 6);
+  return h("section", { class: "desk-col", "aria-label": "מצב ההחתמה" },
+    h("div", { class: "desk-col-head" },
+      h("h2", null, "בחר חייל מהרשימה"),
+      h("span", { class: "muted" }, "מקלידים שם או ספרות מהמספר האישי, חצים ואנטר. לחיצה על מחלקה מסננת את הרשימה.")),
+    h("div", { class: "desk-scroll stack" },
+      h("section", { class: "stack-sm" },
+        h("h3", { class: "desk-h3" }, "מצב ההחתמה לפי מחלקה"),
+        h("div", { class: "plt-list" }, rows.map((r) => {
+          const pct = r.all ? Math.round((r.signed / r.all) * 100) : 0;
+          const fill = h("span", { class: "plt-fill" + (pct === 100 ? " plt-done" : "") });
+          fill.style.width = pct + "%";
+          return h("button", {
+            type: "button", class: "plt-row" + (d.platoon === r.p.id ? " plt-on" : ""),
+            onclick: () => { d.platoon = d.platoon === r.p.id ? 0 : r.p.id; d.onlyEmpty = d.platoon !== 0; d.hi = 0; render(false); deskFocus("dq"); },
+          },
+            h("span", { class: "plt-name" }, r.p.name),
+            h("span", { class: "plt-track" }, fill),
+            h("span", { class: "plt-num" }, h("b", null, String(r.signed)), " / " + r.all),
+            h("span", { class: "plt-left" }, r.all - r.signed ? (r.all - r.signed) + " נותרו" : "הושלם"));
+        }))),
+      h("section", { class: "stack-sm" },
+        h("h3", { class: "desk-h3" }, "החתמות אחרונות שלי"),
+        recent.length ? h("ul", { class: "list" }, recent.map(activityRow))
+          : h("p", { class: "muted" }, "עוד אין החתמות. החייל הראשון מחכה."))));
+}
+
+function kbd(text) { return h("kbd", { class: "kbd" }, text); }
+
 /* ---------- עמודה 3: אישור החייל ---------- */
 function deskLastStrip(d) {
   const op = d.last && state.ops.find((o) => o.client_op_id === d.last);
@@ -248,15 +279,15 @@ function deskSignCol(d) {
   const b = state.basket;
   if (!s || !b) {
     return h("section", { class: "desk-col desk-empty", "aria-label": "אישור" },
-      h("div", { class: "stack-sm" },
-        h("h2", null, "סדר העבודה"),
+      h("div", { class: "stack desk-guide" },
+        h("h2", null, "החתמה בחמישה צעדים"),
         h("ol", { class: "desk-steps" },
-          h("li", null, "חיפוש חייל ואנטר"),
-          h("li", null, "ערכה בלחיצה, או פריט עם כמות ואנטר"),
-          h("li", null, "אנטר בשדה ריק עובר לאישור"),
-          h("li", null, "החייל מקליד 4 ספרות ואנטר, או חותם בעכבר"),
-          h("li", null, "חוזרים לחיפוש לבד, לחייל הבא")),
-        h("p", { class: "muted small" }, "כל ההחתמות נשמרות גם בלי רשת ונשלחות כשהיא חוזרת.")));
+          h("li", null, h("b", null, "חייל"), h("span", null, "שם או ספרות מ״א, ואז ", kbd("אנטר"))),
+          h("li", null, h("b", null, "ציוד"), h("span", null, "ערכה בלחיצה, או פריט עם כמות: מחסניות 6 ", kbd("אנטר"))),
+          h("li", null, h("b", null, "לאישור"), h("span", null, kbd("אנטר"), " בשדה הפריט כשהוא ריק")),
+          h("li", null, h("b", null, "החייל מאשר"), h("span", null, "4 ספרות ו", kbd("אנטר"), ", או חתימה בעכבר")),
+          h("li", null, h("b", null, "הבא בתור"), h("span", null, "המסך חוזר לבד לחיפוש"))),
+        h("p", { class: "muted small" }, kbd("F2"), " קופץ לחיפוש בכל רגע. הכל נשמר גם בלי רשת.")));
   }
   if (!d.sig) d.sig = { strokes: [], digits: "" };
   const sig = d.sig;
@@ -264,7 +295,7 @@ function deskSignCol(d) {
   const lines = [];
   for (const [id, qty] of b.items) {
     const item = itemById(id);
-    if (item) lines.push(h("span", { class: "sum-line" }, h("span", null, item.name), h("b", null, String(qty))));
+    if (item) lines.push(h("li", null, h("span", null, item.name), h("b", null, String(qty))));
   }
   const ready = () => tot.units > 0 && (sig.strokes.length > 0 || /^\d{4}$/.test(sig.digits));
   const confirmBtn = h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: deskSubmit }, icon("check", 22), "אישור והחתמה");
@@ -279,24 +310,27 @@ function deskSignCol(d) {
   pad.el.addEventListener("pointercancel", stop);
   pad.el.addEventListener("pointerleave", stop);
 
+  const cells = [0, 1, 2, 3].map(() => h("span", { class: "pin-cell" }));
+  const paint = () => cells.forEach((c, i) => { c.textContent = sig.digits[i] || ""; c.classList.toggle("pin-next", i === sig.digits.length); });
   const digits = h("input", {
-    class: "digits-input digits-sm", inputmode: "numeric", maxlength: "4", autocomplete: "off", dir: "ltr", "data-keep": "ddig",
+    class: "pin-input", inputmode: "numeric", maxlength: "4", autocomplete: "off", dir: "ltr", "data-keep": "ddig",
     "aria-label": "4 ספרות אחרונות של המספר האישי", value: sig.digits,
-    oninput: (e) => { sig.digits = e.target.value.replace(/\D/g, "").slice(0, 4); e.target.value = sig.digits; d.err = ""; errEl.hidden = true; update(); },
+    oninput: (e) => { sig.digits = e.target.value.replace(/\D/g, "").slice(0, 4); e.target.value = sig.digits; d.err = ""; errEl.hidden = true; paint(); update(); },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); deskSubmit(); } else if (e.key === "Escape") { e.preventDefault(); deskFocus("ditem"); } },
   });
   const errEl = h("p", { class: "error", role: "alert", hidden: !d.err }, d.err);
 
   const view = h("section", { class: "desk-col", "aria-label": "אישור החייל" },
-    h("div", { class: "desk-col-head" },
-      h("h2", null, s.name.split(" ")[0] + ", בדוק ואשר"),
-      h("span", { class: "muted" }, tot.kinds + " סוגים, " + tot.units + " יחידות")),
+    h("div", { class: "desk-col-head desk-sign-head" },
+      h("span", { class: "desk-eyebrow" }, "המסך לחייל · בדוק ואשר"),
+      h("h2", { class: "desk-sign-name" }, s.name),
+      h("span", { class: "muted" }, "מקבל " + tot.kinds + " סוגי פריטים, " + tot.units + " יחידות")),
     h("div", { class: "desk-scroll stack" },
-      lines.length ? h("div", { class: "summary" }, lines) : h("p", { class: "muted" }, "עוד אין פריטים בסל."),
+      lines.length ? h("ul", { class: "desk-sum" }, lines) : h("p", { class: "muted" }, "עוד אין פריטים בסל."),
       h("p", { class: "declare small-declare" }, "אני מאשר שקיבלתי את הציוד המפורט, תקין ושלם, ושאני אחראי עליו עד לזיכוי."),
       h("div", { class: "stack-xs" },
         h("span", { class: "label" }, "4 ספרות אחרונות של המספר האישי"),
-        digits,
+        h("label", { class: "pin", dir: "ltr" }, cells, digits),
         s.last4 ? null : h("span", { class: "muted small" }, "המספר האישי לא שמור, הספרות יישמרו כמו שהוקלדו.")),
       h("div", { class: "stack-xs" },
         h("div", { class: "row-between" },
@@ -307,6 +341,7 @@ function deskSignCol(d) {
     h("div", { class: "desk-col-foot" },
       navigator.onLine ? null : h("span", { class: "offline-note" }, icon("wifiOff", 16), "אין רשת: ההחתמה תישמר ותישלח לבד"),
       confirmBtn));
+  paint();
   update();
   return view;
 }
@@ -358,7 +393,13 @@ function screenDesk(scr) {
         h("div", { class: "bar-titles" },
           h("span", { class: "bar-sub" }, "יום גיוס · מחשב"),
           h("h1", { class: "bar-title" }, "עמדת החתמה")),
-        h("span", { class: "desk-progress" }, h("b", null, signed + "/" + all), " חתומים על ציוד"),
+        (() => {
+          const fill = h("span", { class: "desk-prog-fill" });
+          fill.style.width = (all ? Math.round((signed / all) * 100) : 0) + "%";
+          return h("span", { class: "desk-progress", role: "img", "aria-label": signed + " מתוך " + all + " חתומים על ציוד" },
+            h("span", { class: "desk-prog-text" }, h("b", null, String(signed)), " מתוך " + all + " חתומים"),
+            h("span", { class: "desk-prog-track" }, fill));
+        })(),
         deskLastStrip(d),
         netPill("dark"))),
     h("div", { class: "desk" }, deskListCol(d), deskBasketCol(d), deskSignCol(d)));

@@ -1,4 +1,7 @@
 /* מערכת החתמות. הצבעים והמידות כמו בעיצובים המאושרים. */
+@font-face { font-family: "Heebo"; font-style: normal; font-display: swap; font-weight: 100 900; src: url("/fonts/heebo-hebrew.woff2") format("woff2"); unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
+@font-face { font-family: "Heebo"; font-style: normal; font-display: swap; font-weight: 100 900; src: url("/fonts/heebo-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   --bg: #F3F4F0;
   --surface: #FFFFFF;
@@ -384,3 +387,55 @@ p { margin: 0; }
   .desk-progress, .desk-head .desk-last { display: none; }
 }
 .search-sm:focus-within { border: 2px solid var(--go); }
+
+/* ===== עמדת החתמה: ליטוש ===== */
+.desk-screen { background: #E9ECE6; }
+.desk-head { padding: 12px 20px; }
+.desk-head .bar-title { font-size: 24px; letter-spacing: -.01em; }
+.desk-progress { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+.desk-prog-text { font-size: 14px; color: #C9D8CE; }
+.desk-prog-text b { color: #FFFFFF; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.desk-prog-track { height: 6px; background: rgba(255,255,255,.18); border-radius: 999px; overflow: hidden; }
+.desk-prog-fill { display: block; height: 100%; background: #7FD69F; border-radius: 999px; }
+.desk-col { border-color: #D6DBD3; box-shadow: 0 1px 2px rgba(20,30,25,.05); }
+.desk-col-head h2 { font-size: 19px; letter-spacing: -.01em; }
+.desk-h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.desk-av { width: 34px; height: 34px; border-radius: 50%; background: #E6E9E4; color: var(--ink-2); font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.desk-av-ok { background: var(--go); color: #FFFFFF; }
+.desk-person { border-radius: 12px; }
+.desk-hi { background: var(--brand-soft); outline: 2px solid var(--go); }
+.desk-sel { background: var(--go-soft); }
+.plt-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.plt-row { display: grid; grid-template-columns: minmax(90px, 140px) minmax(0, 1fr) auto 76px; align-items: center; gap: 14px; padding: 12px 14px; background: var(--surface); border: 0; border-bottom: 1px solid #ECEEEA; text-align: start; cursor: pointer; }
+.plt-row:last-child { border-bottom: 0; }
+.plt-row:hover { background: #F6F8F4; }
+.plt-on { background: var(--go-soft); }
+.plt-name { font-weight: 700; font-size: 15px; }
+.plt-track { height: 10px; background: #E6E9E4; border-radius: 999px; overflow: hidden; }
+.plt-fill { display: block; height: 100%; background: var(--go); border-radius: 999px; }
+.plt-done { background: #0F4A2A; }
+.plt-num { font-size: 14px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plt-num b { color: var(--ink); font-size: 17px; }
+.plt-left { font-size: 13px; color: var(--muted); text-align: end; white-space: nowrap; }
+.desk-guide { max-width: 320px; }
+.desk-guide h2 { font-size: 20px; color: var(--ink); }
+.desk-steps { list-style: none; padding: 0; counter-reset: st; gap: 14px; }
+.desk-steps li { counter-increment: st; display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: start; }
+.desk-steps li::before { content: counter(st); grid-row: span 2; width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #FFFFFF; font-weight: 800; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+.desk-steps b { font-size: 15px; }
+.desk-steps span { font-size: 14px; color: var(--ink-2); }
+.kbd { display: inline-block; font: inherit; font-size: 12px; font-weight: 700; line-height: 1; padding: 4px 7px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); color: var(--ink); white-space: nowrap; }
+.desk-sign-head { background: var(--go-soft); }
+.desk-eyebrow { font-size: 13px; font-weight: 700; color: var(--go); }
+.desk-sign-name { margin: 0; font-size: 26px !important; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+.desk-sum { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.desk-sum li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 2px; border-bottom: 1px solid #ECEEEA; font-size: 15px; }
+.desk-sum b { font-variant-numeric: tabular-nums; min-width: 28px; text-align: end; }
+.pin { position: relative; display: grid; grid-template-columns: repeat(4, 52px); gap: 10px; justify-content: start; cursor: text; }
+.pin-cell { height: 60px; border: 2px solid var(--line-2); border-radius: 12px; background: #FAFBF9; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pin:focus-within .pin-next { border-color: var(--go); background: var(--go-soft); box-shadow: 0 0 0 3px rgba(23,102,61,.15); }
+.pin-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; font-size: 16px; caret-color: transparent; }
+.desk .list .row { min-height: 52px; }
+.desk-sum { columns: 2; column-gap: 22px; column-rule: 1px solid #ECEEEA; }
+.desk-sum li { break-inside: avoid; font-size: 14px; padding: 6px 2px; }
+.desk-guide { align-self: center; }
