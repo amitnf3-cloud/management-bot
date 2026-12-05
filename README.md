@@ -126,6 +126,8 @@ Return and shortage for soldiers (phase 4), from the soldier card, `full` only, 
 - **Shortage found ("נמצא? סגירת חוסר"):** closes the open shortage, and the item counts as back in the warehouse.
 - **Undo** of any of these writes reverse rows and marks the action voided. `soldier_ops` table, `db/soldier_ops.py`; `transactions.soldier_op_id` links history rows.
 
+Signing station for a computer ("עמדת החתמה", for mobilization day): on a screen 900px or wider, the home "issue" tile opens one screen with three columns: soldier list, basket, and the soldier's confirmation. Everything works from the keyboard: type a name or personal-number digits, arrows and Enter; type an item with an optional quantity ("מחסניות 6") and Enter; Enter on an empty item field jumps to confirmation; the soldier types 4 digits and Enter, or signs with the mouse. After saving, focus returns to the search for the next soldier, and the last signing stays in the header with an undo link. F2 jumps to search, Ctrl+Enter confirms. Same offline queue as the phone (`webapp/static/desk.js`). Other screens get a wider layout on a computer.
+
 Migrations: `scripts/run_app_migrations.py` runs all app migrations in order. They only add tables and columns and are safe to run again. `deploy/deploy.sh` runs it on every update and `deploy/webapp-setup.sh service` runs it on setup.
 
 Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the server: `deploy/webapp-setup.sh`.
