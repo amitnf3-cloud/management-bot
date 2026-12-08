@@ -83,7 +83,7 @@ A standalone app, saved to the phone home screen, that will replace the bot menu
 - **Sign-in with phone number and password.** Users are added in the app (side menu, "users and permissions", full access only) with a name, phone, access level and first password. Phones are stored only in the database, never in the repo; passwords are stored only as salted PBKDF2 hashes. Each user can change their own password from the side menu; a new password signs out their other devices. Failed attempts are limited per address and per phone.
 - **Bot access by phone.** A user added in the app sends `/start` to the bot and taps "share my phone number". Telegram verifies the number, and the bot links that Telegram account to the user, so the same permissions apply in the bot.
 - **Sign-in with a one-time code from the bot (still works).** The 🔑 button or `/login` in the bot sends a 6-digit code, valid for 5 minutes. A new code cancels the previous one.
-- **Device stays signed in for 30 days** through a secure, HttpOnly cookie.
+- **Device stays signed in for 60 days** through a secure, HttpOnly cookie.
 - **Only hashes are stored.** The database keeps a hash of each code and each device key, never the value itself.
 - **Brute-force limits:** at most 10 wrong codes per address in 10 minutes, and 30 for the whole server in 5 minutes.
 - **Works offline.** A service worker keeps the app pages on the phone, so the app opens without network.
