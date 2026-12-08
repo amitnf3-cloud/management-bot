@@ -10,7 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from dotenv import load_dotenv
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import (Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+                      ReplyKeyboardMarkup, ReplyKeyboardRemove)
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler,
     ConversationHandler, ContextTypes, MessageHandler, filters
@@ -20,7 +21,7 @@ from db import operations as ops
 from db.catalog import KITS, QTY_ITEMS
 from db.excel_export import build_full_report, build_shortage_report, build_battalion_inventory_report
 from bot import access
-from db import app_auth
+from db import app_auth, app_users
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -141,11 +142,7 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via
     level = access.get_access_level(tg_id)
 
     if level is None:
-        text = "לא זוהית כמשתמש מורשה במערכת. פנה לרספ כדי להוסיף אותך."
-        if via_message:
-            await update.message.reply_text(text)
-        else:
-            await update.callback_query.edit_message_text(text)
+        await ask_for_phone(update)
         return ConversationHandler.END
 
     buttons = []
@@ -176,15 +173,55 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via
     return CHOOSE_ACTION
 
 
+SHARE_PHONE_KEYBOARD = ReplyKeyboardMarkup(
+    [[KeyboardButton("📱 שתף את מספר הטלפון שלי", request_contact=True)]],
+    resize_keyboard=True, one_time_keyboard=True,
+)
+
+
+async def ask_for_phone(update: Update):
+    """משתמש לא מזוהה: מבקשים ממנו לשתף את מספר הטלפון שלו, כדי לחבר אותו למשתמש שהרס״פ הוסיף."""
+    text = ("לא זוהית עדיין כמשתמש במערכת.\n"
+            "אם הרס״פ הוסיף אותך לפי מספר טלפון, לחץ על הכפתור למטה כדי לשתף את המספר שלך.")
+    if update.callback_query:
+        await update.callback_query.answer()
+    if update.effective_chat.type != "private":
+        # כפתור שיתוף מספר עובד רק בצ׳אט פרטי עם הבוט.
+        await update.effective_chat.send_message("לא זוהית כמשתמש במערכת. פתח צ׳אט פרטי עם הבוט ושלח /start.")
+        return
+    await update.effective_chat.send_message(text, reply_markup=SHARE_PHONE_KEYBOARD)
+
+
+async def receive_contact(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """מקבל את מספר הטלפון שהמשתמש שיתף, ומחבר את חשבון הטלגרם שלו למשתמש עם המספר הזה."""
+    contact = update.message.contact
+    user = update.effective_user
+    # רק מספר שהמשתמש שיתף על עצמו. טלגרם מאמת אותו, ואי אפשר לשתף כך מספר של מישהו אחר.
+    if not contact or contact.user_id != user.id:
+        await update.message.reply_text("צריך לשתף את המספר שלך, דרך הכפתור.", reply_markup=SHARE_PHONE_KEYBOARD)
+        return ConversationHandler.END
+    try:
+        result = app_users.link_telegram(contact.phone_number, str(user.id))
+    except Exception:
+        logger.exception("link_telegram failed")
+        await update.message.reply_text("משהו השתבש. נסה שוב מאוחר יותר.", reply_markup=ReplyKeyboardRemove())
+        return ConversationHandler.END
+    if result in ("linked", "already"):
+        await update.message.reply_text("✅ זוהית. ברוך הבא!", reply_markup=ReplyKeyboardRemove())
+        return await show_main_menu(update, context, via_message=True)
+    if result == "conflict":
+        text = "המספר הזה כבר מחובר לחשבון טלגרם אחר. פנה לרס״פ."
+    else:
+        text = "המספר הזה לא רשום במערכת. פנה לרס״פ כדי להוסיף אותך."
+    await update.message.reply_text(text, reply_markup=ReplyKeyboardRemove())
+    return ConversationHandler.END
+
+
 async def send_app_login_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """שולח קוד כניסה חד־פעמי לאפליקציה, בהודעה פרטית, רק למשתמש רשום."""
     tg_id = str(update.effective_user.id)
     if access.get_access_level(tg_id) is None:
-        text = "לא זוהית כמשתמש מורשה במערכת. פנה לרספ כדי להוסיף אותך."
-        if update.callback_query:
-            await update.callback_query.edit_message_text(text)
-        else:
-            await update.message.reply_text(text)
+        await ask_for_phone(update)
         return ConversationHandler.END
     try:
         code = app_auth.create_login_code(tg_id)
@@ -766,6 +803,7 @@ def main():
     common_entry_points = [
         CommandHandler("start", start),
         CommandHandler("login", send_app_login_code),
+        MessageHandler(filters.CONTACT, receive_contact),
         CallbackQueryHandler(back_to_menu, pattern="^menu$"),
         CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
         CallbackQueryHandler(undo_specific_action, pattern="^undo_"),
@@ -839,6 +877,7 @@ def main():
         fallbacks=[
             CommandHandler("cancel", cancel),
             CommandHandler("login", send_app_login_code),
+            MessageHandler(filters.CONTACT, receive_contact),
             CallbackQueryHandler(back_to_menu, pattern="^menu$"),
             CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
             CallbackQueryHandler(undo_specific_action, pattern="^undo_"),

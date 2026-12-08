@@ -26,7 +26,7 @@ from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import app_auth, battalion, signoffs, soldier_ops, soldiers_admin, stock
+from db import app_auth, app_users, battalion, signoffs, soldier_ops, soldiers_admin, stock
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -69,10 +69,13 @@ def _login_blocked(ip: str) -> bool:
         return (q is not None and len(q) >= 10) or len(_fails_global) >= 500
 
 
-def _record_fail(ip: str) -> None:
+def _record_fail(ip: str, phone: Optional[str] = None) -> None:
     now = time.monotonic()
     with _fail_lock:
         _fails_by_ip.setdefault(ip, deque()).append(now)
+        if phone:
+            # גם לפי מספר: מונע ניחוש סיסמה של משתמש אחד מהרבה כתובות.
+            _fails_by_ip.setdefault("phone:" + phone, deque()).append(now)
         _fails_global.append(now)
 
 
@@ -91,6 +94,10 @@ def _can_edit(user: dict) -> bool:
     return user["access_level"] in ("full", "mefaleg")
 
 
+def _can_manage_users(user: dict) -> bool:
+    return user["access_level"] == "full"
+
+
 def _public_user(user: dict) -> dict:
     level = user["access_level"]
     return {
@@ -99,6 +106,7 @@ def _public_user(user: dict) -> dict:
         "level_label": LEVEL_LABELS.get(level, level),
         "can_edit": level in ("full", "mefaleg"),
         "can_sign_soldiers": _can_sign_soldiers({"access_level": level}),
+        "can_manage_users": _can_manage_users({"access_level": level}),
     }
 
 
@@ -130,7 +138,9 @@ async def security_headers(request: Request, call_next):
 # ממשק נתונים
 # ---------------------------------------------------------------------------
 class LoginBody(BaseModel):
-    code: str = Field(min_length=1, max_length=12)
+    code: Optional[str] = Field(default=None, max_length=12)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    password: Optional[str] = Field(default=None, max_length=128)
 
 
 class SignoffItem(BaseModel):
@@ -176,12 +186,25 @@ def health():
 @app.post("/api/login")
 def login(body: LoginBody, request: Request, response: Response):
     ip = _client_ip(request)
-    if _login_blocked(ip):
-        raise HTTPException(status_code=429, detail="too_many_attempts")
-    result = app_auth.redeem_login_code(body.code, request.headers.get("user-agent"))
-    if not result:
-        _record_fail(ip)
-        raise HTTPException(status_code=400, detail="bad_code")
+    ua = request.headers.get("user-agent")
+    if body.phone is not None:
+        # כניסה בטלפון וסיסמה
+        phone = app_users.normalize_phone(body.phone)
+        if _login_blocked(ip) or (phone and _login_blocked("phone:" + phone)):
+            raise HTTPException(status_code=429, detail="too_many_attempts")
+        found = app_users.find_by_credentials(body.phone, body.password or "")
+        if not found:
+            _record_fail(ip, phone)
+            raise HTTPException(status_code=400, detail="bad_credentials")
+        result = app_auth.create_session(found["telegram_id"], ua)
+    else:
+        # כניסה בקוד חד־פעמי מהבוט
+        if _login_blocked(ip):
+            raise HTTPException(status_code=429, detail="too_many_attempts")
+        result = app_auth.redeem_login_code(body.code or "", ua)
+        if not result:
+            _record_fail(ip)
+            raise HTTPException(status_code=400, detail="bad_code")
     user = app_auth.get_session_user(result["token"])
     if not user:
         # הקוד תקין אבל המשתמש כבר לא רשום בבוט.
@@ -198,6 +221,32 @@ def login(body: LoginBody, request: Request, response: Response):
 @app.get("/api/me")
 def me(request: Request):
     return _public_user(_require_user(request))
+
+
+class PasswordIn(BaseModel):
+    old: Optional[str] = Field(default=None, max_length=128)
+    new: str = Field(max_length=128)
+
+
+@app.get("/api/account")
+def account(request: Request):
+    user = _require_user(request)
+    return app_users.get_own(user["telegram_id"])
+
+
+@app.post("/api/password")
+def change_password(body: PasswordIn, request: Request):
+    user = _require_user(request)
+    ip = _client_ip(request)
+    if _login_blocked(ip):
+        raise HTTPException(status_code=429, detail="too_many_attempts")
+    try:
+        return app_users.change_own_password(user["telegram_id"], body.old or "", body.new,
+                                             app_auth.token_hash(request.cookies.get(COOKIE_NAME)))
+    except signoffs.SignoffError as e:
+        if "הנוכחית" in str(e):
+            _record_fail(ip)
+        return JSONResponse({"error": str(e)}, status_code=422)
 
 
 @app.post("/api/logout")
@@ -317,6 +366,45 @@ def soldier_update(soldier_id: int, body: SoldierIn, request: Request):
 def soldier_remove(soldier_id: int, request: Request):
     user = _admin(request)
     return _admin_call(soldiers_admin.remove, soldier_id, user["telegram_id"], user.get("display_name") or "משתמש")
+
+
+class UserIn(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=60)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    level: Optional[Literal["full", "mefaleg", "view_only"]] = None
+    password: Optional[str] = Field(default=None, max_length=128)
+
+
+def _users_admin(request: Request) -> dict:
+    """ניהול משתמשים והרשאות: רק הרשאה מלאה."""
+    user = _require_user(request)
+    if not _can_manage_users(user):
+        raise HTTPException(status_code=403, detail="no_permission")
+    return user
+
+
+@app.get("/api/users")
+def users_list(request: Request):
+    user = _users_admin(request)
+    return {"users": app_users.list_users(user["telegram_id"])}
+
+
+@app.post("/api/users")
+def user_add(body: UserIn, request: Request):
+    _users_admin(request)
+    return _admin_call(app_users.add_user, body.name, body.phone, body.level, body.password)
+
+
+@app.post("/api/users/{user_id}")
+def user_update(user_id: int, body: UserIn, request: Request):
+    user = _users_admin(request)
+    return _admin_call(app_users.update_user, user_id, user["telegram_id"], body.name, body.phone, body.level, body.password)
+
+
+@app.post("/api/users/{user_id}/remove")
+def user_remove(user_id: int, request: Request):
+    user = _users_admin(request)
+    return _admin_call(app_users.remove_user, user_id, user["telegram_id"])
 
 
 class StockIn(BaseModel):

@@ -1,5 +1,6 @@
 """
 כניסה לאפליקציית ההחתמות: קודים חד־פעמיים מהבוט, ומכשירים מחוברים.
+כניסה בטלפון וסיסמה נבדקת ב־db/app_users.py, ואחריה נוצר מכשיר מחובר (create_session).
 
 הבוט יוצר קוד (create_login_code), האפליקציה מחליפה אותו במפתח מכשיר
 (redeem_login_code), ובכל בקשה השרת בודק את המפתח (get_session_user).
@@ -61,17 +62,37 @@ def redeem_login_code(code: str, user_agent: Optional[str] = None) -> Optional[d
             conn.rollback()
             return None
         cur.execute("UPDATE app_login_codes SET used_at = %s WHERE id = %s", (now, row["id"]))
-        token = secrets.token_urlsafe(32)
-        expires_at = now + SESSION_TTL
-        cur.execute(
-            """INSERT INTO app_sessions (token_hash, telegram_id, user_agent, expires_at)
-               VALUES (%s, %s, %s, %s)""",
-            (_hash(token), row["telegram_id"], (user_agent or "")[:300], expires_at),
-        )
+        result = _insert_session(cur, row["telegram_id"], user_agent, now)
         conn.commit()
-        return {"token": token, "telegram_id": row["telegram_id"], "expires_at": expires_at}
+        return result
     finally:
         conn.close()
+
+
+def _insert_session(cur, telegram_id: str, user_agent: Optional[str], now: datetime) -> dict:
+    token = secrets.token_urlsafe(32)
+    expires_at = now + SESSION_TTL
+    cur.execute(
+        """INSERT INTO app_sessions (token_hash, telegram_id, user_agent, expires_at)
+           VALUES (%s, %s, %s, %s)""",
+        (_hash(token), telegram_id, (user_agent or "")[:300], expires_at),
+    )
+    return {"token": token, "telegram_id": telegram_id, "expires_at": expires_at}
+
+
+def create_session(telegram_id: str, user_agent: Optional[str] = None) -> dict:
+    """מכשיר חדש אחרי כניסה בטלפון וסיסמה."""
+    conn = get_conn()
+    try:
+        result = _insert_session(conn.cursor(), telegram_id, user_agent, datetime.utcnow())
+        conn.commit()
+        return result
+    finally:
+        conn.close()
+
+
+def token_hash(token: Optional[str]) -> str:
+    return _hash(token) if token else ""
 
 
 def get_session_user(token: Optional[str]) -> Optional[dict]:

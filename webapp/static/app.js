@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.8.1";
+const APP_VERSION = "0.9.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -46,6 +46,7 @@ const ICONS = {
   file: ["M6 3h9l4 4v14H6z", "M14 3v5h5", "M9 13h6M9 17h6"],
   menu: ["M4 6h16M4 12h16M4 18h16"],
   x: ["M6 6l12 12M18 6L6 18"],
+  key: ["C8,15,4", "M11 12l9-9M17 6l3 3M15 8l2 2"],
 };
 function icon(name, size = 22, cls = "") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -150,6 +151,7 @@ const state = {
   basket: null,       // { soldierId, items: Map(id -> qty), kits: Set }
   sig: null,          // מצב מסך החתימה
   bat: null,          // רישום מול הגדוד שבעריכה
+  users: null,        // רשימת משתמשים (נטענת רק במסך המשתמשים, לא נשמרת בטלפון)
 };
 
 function cachedUser() {
@@ -1017,7 +1019,7 @@ async function logout() {
   try { await api("/api/logout", {}); } catch (e) { /* בלי רשת: מנתקים מקומית */ }
   await db.clearOps();
   await db.del("snapshot");
-  state.ops = []; state.snap = null; state.user = null; state.stack = [{ name: "home" }];
+  state.ops = []; state.snap = null; state.user = null; state.users = null; state.stack = [{ name: "home" }];
   saveUser(null);
   showView("login");
 }
@@ -1607,7 +1609,10 @@ function openMenu() {
       stock ? nav(null, "דוח חוסרים", "shortages", null, true) : null,
       batData() || u.can_edit ? h("span", { class: "drawer-sec" }, "ניהול") : null,
       batData() ? nav("file", "מול הגדוד", "battalion") : null,
-      u.can_edit ? nav("people", "ניהול חיילים", "soldiers") : null),
+      u.can_edit ? nav("people", "ניהול חיילים", "soldiers") : null,
+      u.can_manage_users ? nav("person", "משתמשים והרשאות", "users") : null,
+      h("span", { class: "drawer-sec" }, "החשבון שלי"),
+      nav("key", "החלפת סיסמה", "password")),
     h("div", { class: "drawer-foot" },
       h("button", { type: "button", class: "btn-link", onclick: () => { closeMenu(); logout(); } }, "התנתק מהמכשיר הזה"),
       h("span", { class: "muted small" }, "גרסה " + APP_VERSION)));
@@ -1705,7 +1710,7 @@ async function soldierCall(path, body, scr) {
     const { status, data } = await api(path, body);
     if (status === 401) { needLogin(); return null; }
     if (status === 200) return data;
-    const msg = status === 403 ? "אין לך הרשאה לפעולה הזו." : (data.error || "השמירה נכשלה. נסה שוב.");
+    const msg = status === 403 ? "אין לך הרשאה לפעולה הזו." : status === 429 ? "יותר מדי ניסיונות. חכה כמה דקות ונסה שוב." : (data.error || "השמירה נכשלה. נסה שוב.");
     if (scr) scr.form.error = msg; else toast(msg);
   } catch (e) {
     const msg = "אין חיבור לשרת. נסה שוב כשיש קליטה.";
@@ -1743,6 +1748,182 @@ async function soldierRemove(s, held) {
   if (!res) return;
   await loadSnapshot();
   toast(s.name + " הוסר" + (res.returned_units ? ". " + res.returned_units + " יחידות חזרו למחסן" : ""));
+  back();
+}
+
+/* ===================== משתמשים והרשאות ===================== */
+const LEVEL_NAMES = { full: "הרשאה מלאה", mefaleg: "מפל״ג", view_only: "צפייה בלבד" };
+const LEVEL_HINTS = {
+  full: "הכל: החתמת חיילים, מחסן, מול הגדוד, וניהול משתמשים",
+  mefaleg: "מול הגדוד, מחסן וניהול חיילים. בלי החתמת חיילים",
+  view_only: "רק צפייה בדוחות",
+};
+const phoneLabel = (p) => (p && p.length === 10 ? p.slice(0, 3) + "-" + p.slice(3) : p || "");
+
+async function loadUsers(scr) {
+  scr.loading = true;
+  try {
+    const { status, data } = await api("/api/users");
+    if (status === 401) { needLogin(); return; }
+    if (status === 200) { state.users = data.users; scr.error = ""; }
+    else scr.error = status === 403 ? "אין לך הרשאה לניהול משתמשים." : "הטעינה נכשלה. נסה שוב.";
+  } catch (e) {
+    scr.error = "צריך קליטה כדי לראות ולנהל משתמשים.";
+  } finally {
+    scr.loading = false;
+    scr.loaded = true;
+  }
+  if (current() === scr) render(false);
+}
+
+function screenUsers(scr) {
+  if (!state.user.can_manage_users) return screenHome();
+  if (!scr.loaded && !scr.loading) loadUsers(scr);
+  const users = state.users || [];
+  return h("div", { class: "screen screen-footer" },
+    topbar("משתמשים והרשאות", users.length ? users.length + " משתמשים" : "ניהול"),
+    h("main", { class: "stack-sm pad" },
+      scr.error ? h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, scr.error)) : null,
+      !scr.loaded ? h("p", { class: "card muted center" }, "טוען…") : null,
+      users.length ? h("ul", { class: "list" }, users.map((u) => h("li", null,
+        h("button", { type: "button", class: "row report-row", onclick: () => go("useredit", { id: u.id }) },
+          h("span", { class: "avatar" }, initials(u.name)),
+          h("span", { class: "row-main" },
+            h("span", { class: "row-title" }, u.name + (u.me ? " (אתה)" : "")),
+            h("span", { class: "row-sub" }, [LEVEL_NAMES[u.level] || u.level,
+              u.phone ? phoneLabel(u.phone) : "בלי טלפון",
+              u.phone && !u.has_password ? "בלי סיסמה" : null,
+              u.telegram ? "מחובר לבוט" : null].filter(Boolean).join(" · "))),
+          icon("chev", 20, "chev"))))) : null,
+      scr.loaded && !scr.error ? h("p", { class: "muted small" },
+        "כל משתמש נכנס לאפליקציה עם מספר הטלפון והסיסמה שלו. כדי לקבל גישה גם לבוט, הוא שולח לבוט /start ומשתף את מספר הטלפון.") : null),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: navigator.onLine ? null : true, onclick: () => go("useredit", { id: 0 }) },
+        icon("plus", 20), "הוסף משתמש")));
+}
+
+function screenUserEdit(scr) {
+  if (!state.user.can_manage_users) return screenHome();
+  const isNew = !scr.id;
+  const u = isNew ? null : (state.users || []).find((x) => x.id === scr.id);
+  if (!isNew && !u) return h("div", { class: "screen" }, topbar("המשתמש לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר."));
+  if (!scr.form) scr.form = { name: u ? u.name : "", phone: u && u.phone ? u.phone : "", level: u ? u.level : "full", password: "", error: "", busy: false };
+  const f = scr.form;
+  const online = navigator.onLine;
+  const pwLabel = isNew ? "סיסמה (לפחות 6 תווים)" : (u.has_password ? "סיסמה חדשה (השאר ריק כדי לא לשנות)" : "סיסמה (עוד לא נקבעה)");
+
+  return h("div", { class: "screen screen-footer" },
+    topbar(isNew ? "משתמש חדש" : "עריכת משתמש", isNew ? "משתמשים והרשאות" : u.name),
+    h("main", { class: "stack pad" },
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "שם"),
+        h("input", { class: "field", type: "text", "data-keep": "uname", maxlength: "60", autocomplete: "off", value: f.name, placeholder: "שם פרטי ומשפחה", oninput: (e) => { f.name = e.target.value; } })),
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "מספר טלפון"),
+        h("input", { class: "field field-ltr", type: "tel", inputmode: "numeric", "data-keep": "uphone", maxlength: "16", autocomplete: "off", value: f.phone, placeholder: "05X-XXXXXXX", oninput: (e) => { f.phone = e.target.value; } })),
+      h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, "הרשאה"),
+        u && u.me ? h("p", { class: "muted-dark" }, LEVEL_NAMES[u.level] + ". אי אפשר לשנות את ההרשאה של עצמך.") :
+          h("div", { class: "chips", role: "group", "aria-label": "בחירת הרשאה" }, Object.keys(LEVEL_NAMES).map((lv) => h("button", {
+            type: "button", class: "chip" + (f.level === lv ? " chip-on" : ""), "aria-pressed": f.level === lv ? "true" : "false",
+            onclick: () => { f.level = lv; render(false); },
+          }, LEVEL_NAMES[lv]))),
+        h("span", { class: "muted small" }, LEVEL_HINTS[f.level])),
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, pwLabel),
+        h("input", { class: "field field-ltr", type: "text", "data-keep": "upw", maxlength: "128", autocomplete: "new-password", autocapitalize: "off", spellcheck: "false", value: f.password, oninput: (e) => { f.password = e.target.value; } }),
+        h("span", { class: "muted small" }, isNew ? "תעביר לו את הסיסמה בעצמך. הוא יוכל להחליף אותה מהתפריט." : "סיסמה חדשה מנתקת את המכשירים שלו, והוא ייכנס שוב עם הסיסמה החדשה.")),
+      f.error ? h("p", { class: "error", role: "alert" }, f.error) : null,
+      online ? null : h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, "צריך קליטה כדי לשמור.")),
+      u && !u.me ? h("button", { type: "button", class: "btn btn-danger", disabled: online && !f.busy ? null : true, onclick: () => userRemove(u) },
+        "הסר את " + u.name.split(" ")[0] + " מהמשתמשים") : null),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && !f.busy ? null : true, onclick: () => userSave(scr, u) },
+        icon("check", 20), f.busy ? "שומר…" : (isNew ? "הוסף משתמש" : "שמור שינויים"))));
+}
+
+function markUsersStale() {
+  // המסך הקודם (רשימת המשתמשים) ייטען מחדש כשחוזרים אליו.
+  const list = state.stack[state.stack.length - 2];
+  if (list && list.name === "users") list.loaded = false;
+}
+
+async function userSave(scr, u) {
+  const f = scr.form;
+  const name = cleanName(f.name);
+  const phone = f.phone.replace(/\D/g, "");
+  if (name.length < 2) { f.error = "חסר שם"; render(false); return; }
+  if (phone.length < 9) { f.error = "חסר מספר טלפון"; render(false); return; }
+  if ((!u || f.password) && f.password.length < 6) { f.error = "הסיסמה צריכה לפחות 6 תווים"; render(false); return; }
+  let res;
+  if (!u) res = await soldierCall("/api/users", { name, phone, level: f.level, password: f.password }, scr);
+  else res = await soldierCall("/api/users/" + u.id, {
+    name: name !== u.name ? name : null,
+    phone: phone !== (u.phone || "") ? phone : null,
+    level: !u.me && f.level !== u.level ? f.level : null,
+    password: f.password || null,
+  }, scr);
+  if (!res) return;
+  f.password = "";
+  toast(u ? "נשמר" : name + " נוסף");
+  markUsersStale();
+  back();
+}
+
+async function userRemove(u) {
+  if (!window.confirm("להסיר את " + u.name + "?\nהוא לא יוכל להיכנס לאפליקציה ולבוט. ההיסטוריה של הפעולות שלו נשארת.")) return;
+  const res = await soldierCall("/api/users/" + u.id + "/remove", {}, current());
+  if (!res) return;
+  toast(u.name + " הוסר");
+  markUsersStale();
+  back();
+}
+
+/* ===================== החלפת סיסמה ===================== */
+function screenPassword(scr) {
+  if (!scr.form) scr.form = { old: "", pw: "", pw2: "", error: "", busy: false };
+  if (!scr.account && !scr.loading && navigator.onLine) {
+    scr.loading = true;
+    api("/api/account").then(({ status, data }) => {
+      if (status === 401) { needLogin(); return; }
+      if (status === 200) scr.account = data;
+    }).catch(() => {}).finally(() => { scr.loading = false; if (current() === scr) render(false); });
+  }
+  const f = scr.form;
+  const acc = scr.account;
+  const online = navigator.onLine;
+  const noPhone = acc && !acc.phone;
+  return h("div", { class: "screen screen-footer" },
+    topbar("החלפת סיסמה", "החשבון שלי"),
+    h("main", { class: "stack pad" },
+      acc && acc.phone ? h("p", { class: "muted-dark" }, "נכנסים עם הטלפון " + phoneLabel(acc.phone) + " והסיסמה.") : null,
+      noPhone ? h("p", { class: "note" }, icon("info", 18), h("span", null,
+        state.user.can_manage_users ? "אין לך עדיין מספר טלפון. הוסף אותו במסך משתמשים והרשאות, ליד השם שלך." : "אין לך מספר טלפון במערכת. בקש מהרס״פ להוסיף אותו.")) : null,
+      acc && acc.has_password ? h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "הסיסמה הנוכחית"),
+        h("input", { class: "field field-ltr", type: "password", "data-keep": "pold", maxlength: "128", autocomplete: "current-password", value: f.old, oninput: (e) => { f.old = e.target.value; } })) : null,
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "סיסמה חדשה (לפחות 6 תווים)"),
+        h("input", { class: "field field-ltr", type: "password", "data-keep": "pnew", maxlength: "128", autocomplete: "new-password", value: f.pw, oninput: (e) => { f.pw = e.target.value; } })),
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "שוב את הסיסמה החדשה"),
+        h("input", { class: "field field-ltr", type: "password", "data-keep": "pnew2", maxlength: "128", autocomplete: "new-password", value: f.pw2, oninput: (e) => { f.pw2 = e.target.value; } })),
+      h("span", { class: "muted small" }, "אחרי ההחלפה, שאר המכשירים שלך יתנתקו. המכשיר הזה נשאר מחובר."),
+      f.error ? h("p", { class: "error", role: "alert" }, f.error) : null,
+      online ? null : h("p", { class: "note" }, icon("wifiOff", 18), h("span", null, "צריך קליטה כדי להחליף סיסמה."))),
+    h("footer", { class: "footer" },
+      h("button", { type: "button", class: "btn btn-primary btn-xl", disabled: online && acc && !noPhone && !f.busy ? null : true, onclick: () => passwordSave(scr) },
+        icon("check", 20), f.busy ? "שומר…" : "החלף סיסמה")));
+}
+
+async function passwordSave(scr) {
+  const f = scr.form;
+  if (f.pw.length < 6) { f.error = "הסיסמה צריכה לפחות 6 תווים"; render(false); return; }
+  if (f.pw !== f.pw2) { f.error = "שתי הסיסמאות לא זהות"; render(false); return; }
+  const res = await soldierCall("/api/password", { old: f.old || null, new: f.pw }, scr);
+  if (!res) return;
+  scr.form = null;
+  toast("הסיסמה הוחלפה");
   back();
 }
 
@@ -1937,7 +2118,7 @@ const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
   battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit, soldierop: screenSoldierOp,
-  desk: screenDesk,
+  desk: screenDesk, users: screenUsers, useredit: screenUserEdit, password: screenPassword,
 };
 
 /* ---------- מסך כניסה ---------- */
@@ -1955,6 +2136,17 @@ function fillOtp(digits, from) {
   inputs.forEach((x) => x.classList.toggle("filled", x.value !== ""));
   inputs[Math.min(i, inputs.length - 1)].focus();
   if (otpValue().length === 6) submitLogin();
+}
+
+let loginMode = "password";  // "password" או "code"
+function setLoginMode(mode) {
+  loginMode = mode;
+  $("login-pw").hidden = mode !== "password";
+  $("login-code").hidden = mode !== "code";
+  $("login-switch").textContent = mode === "password" ? "יש לי קוד מהבוט" : "כניסה עם טלפון וסיסמה";
+  loginError("");
+  if (mode === "password") $("login-phone").focus();
+  else otpInputs()[0].focus();
 }
 
 function setupOtp() {
@@ -1979,6 +2171,7 @@ function setupOtp() {
     });
   });
   $("login-form").addEventListener("submit", (e) => { e.preventDefault(); submitLogin(); });
+  $("login-switch").addEventListener("click", () => setLoginMode(loginMode === "password" ? "code" : "password"));
 }
 
 function loginError(msg) {
@@ -1988,17 +2181,29 @@ function loginError(msg) {
 }
 
 async function submitLogin() {
-  const code = otpValue();
-  if (code.length !== 6) { loginError("צריך 6 ספרות."); return; }
+  let body;
+  if (loginMode === "password") {
+    const phone = $("login-phone").value.replace(/\D/g, "");
+    const password = $("login-password").value;
+    if (phone.length < 9) { loginError("הקלד מספר טלפון."); $("login-phone").focus(); return; }
+    if (!password) { loginError("הקלד סיסמה."); $("login-password").focus(); return; }
+    body = { phone, password };
+  } else {
+    const code = otpValue();
+    if (code.length !== 6) { loginError("צריך 6 ספרות."); return; }
+    body = { code };
+  }
   const btn = $("login-btn");
+  if (btn.disabled) return;
   btn.disabled = true;
   loginError("");
   try {
-    const { status, data } = await api("/api/login", { code });
+    const { status, data } = await api("/api/login", body);
     if (status === 200) {
       state.user = data;
       saveUser(data);
       otpInputs().forEach((i) => { i.value = ""; i.classList.remove("filled"); });
+      $("login-password").value = "";
       showView("loading");
       if (await loadSnapshot()) enterApp();
       else { showView("login"); loginError("נכנסת, אבל טעינת הנתונים נכשלה. נסה שוב בעוד רגע."); }
@@ -2008,7 +2213,7 @@ async function submitLogin() {
     } else if (status === 403) {
       loginError("המשתמש הזה לא רשום במערכת. פנה לרס״פ.");
     } else {
-      loginError("הקוד לא נכון או שפג תוקפו. בקש קוד חדש בבוט.");
+      loginError(loginMode === "password" ? "הטלפון או הסיסמה לא נכונים." : "הקוד לא נכון או שפג תוקפו. בקש קוד חדש בבוט.");
     }
   } catch (e) {
     loginError("אין קליטה. הכניסה הראשונה צריכה רשת, אחריה אפשר לעבוד גם בלי.");

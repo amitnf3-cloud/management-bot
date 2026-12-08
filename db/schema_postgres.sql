@@ -130,5 +130,8 @@ CREATE TABLE bot_users (
     telegram_id     TEXT NOT NULL UNIQUE,
     display_name    TEXT,
     access_level    TEXT NOT NULL CHECK (access_level IN ('full', 'mefaleg', 'view_only')),
+    phone           TEXT,           -- כניסה לאפליקציה: טלפון וסיסמה (נוסף 2026-12-08)
+    password_hash   TEXT,           -- רק גיבוב, אף פעם לא הסיסמה עצמה
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
+CREATE UNIQUE INDEX idx_bot_users_phone ON bot_users(phone) WHERE phone IS NOT NULL;
