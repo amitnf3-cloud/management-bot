@@ -359,6 +359,23 @@ p { margin: 0; }
 .desk-opts { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 20px rgba(0,0,0,.08); }
 .desk-opt { width: 100%; display: flex; align-items: center; gap: 8px; text-align: start; background: transparent; border: 0; border-radius: 8px; padding: 8px 10px; min-height: 40px; font-weight: 700; cursor: pointer; }
 .desk-opt:hover { background: var(--bg); }
+.desk-add-row { display: flex; align-items: stretch; gap: 8px; }
+.desk-plus { flex: none; width: 48px; border-radius: 12px; border: 1px solid var(--go); background: var(--go); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.desk-plus:hover { filter: brightness(1.08); }
+.desk-plus-on { background: var(--surface); color: var(--ink-2); border-color: var(--line-2); }
+.desk-opts-wrap { border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 20px rgba(0,0,0,.08); overflow: hidden; }
+.desk-opts-wrap .desk-opts { border: 0; border-radius: 0; box-shadow: none; }
+.desk-opts-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 10px 14px 6px; font-weight: 800; border-bottom: 1px solid var(--line); }
+.desk-opts-all { max-height: 340px; overflow-y: auto; }
+.desk-opt-mark { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--bg); color: var(--muted); flex: none; }
+.desk-opt-in .desk-opt-mark { background: var(--go); color: #fff; }
+.desk-opt-qty { font-size: 13px; font-weight: 800; color: var(--go); background: var(--brand-soft); border-radius: 999px; padding: 2px 8px; }
+.notes-box { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.notes-compact { padding: 10px 12px; background: #fffbea; border-color: #f1e3a6; }
+.notes-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.notes-field { min-height: 96px; padding: 10px 12px; line-height: 1.5; resize: vertical; font: inherit; }
+.notes-actions { display: flex; gap: 8px; }
+.notes-add-slim { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
 .desk-brow { min-height: 52px; padding: 6px 10px; }
 .step-sm { width: 36px; height: 36px; border-radius: 10px; }
 .qty-input { width: 56px; height: 36px; text-align: center; font-size: 17px; font-weight: 800; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }

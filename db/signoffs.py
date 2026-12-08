@@ -21,6 +21,11 @@ class SignoffError(ValueError):
     """בקשה לא תקינה. ההודעה מוצגת למשתמש."""
 
 
+def _norm_name(name: str) -> str:
+    """שם פריט להשוואה: בלי גרשיים, מרכאות ורווחים, כדי ש״שק״ש״ ו״שקש״ ייחשבו אותו פריט."""
+    return "".join(ch for ch in (name or "") if ch not in "\"'״׳` ")
+
+
 def _last4(personal_number: Optional[str]) -> Optional[str]:
     digits = "".join(ch for ch in (personal_number or "") if ch.isdigit())
     return digits[-4:] if len(digits) >= 4 else None
@@ -38,7 +43,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
         platoons = [dict(r) for r in cur.fetchall()]
 
         cur.execute(
-            "SELECT id, full_name, platoon_id, personal_number FROM soldiers "
+            "SELECT id, full_name, platoon_id, personal_number, notes FROM soldiers "
             "WHERE is_active = 1 ORDER BY full_name"
         )
         soldiers = []
@@ -46,6 +51,8 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
             s = {"id": r["id"], "name": r["full_name"], "platoon_id": r["platoon_id"]}
             if include_last4:
                 s["last4"] = _last4(r["personal_number"])
+            if include_stock and r["notes"]:
+                s["notes"] = r["notes"]
             soldiers.append(s)
 
         cur.execute(
@@ -67,11 +74,11 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
             if include_stock:
                 item.update(total=int(r["total_quantity"]), issued=int(r["issued"]), missing=int(r["missing"]))
             items.append(item)
-            by_name[r["name"]] = item["id"]
+            by_name[_norm_name(r["name"])] = item["id"]
 
         kits = []
         for kit_id, kit in KITS.items():
-            kit_items = [{"id": by_name[n], "qty": q} for n, q in kit["items"] if n in by_name]
+            kit_items = [{"id": by_name[_norm_name(n)], "qty": q} for n, q in kit["items"] if _norm_name(n) in by_name]
             if kit_items:
                 kits.append({"id": kit_id, "label": kit["short_label"], "items": kit_items})
 

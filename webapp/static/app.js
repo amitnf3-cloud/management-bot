@@ -502,6 +502,63 @@ function soldierRow(s, issueMode) {
     held.length ? icon("chev", 20, "chev") : h("span", { class: "tag tag-warn" }, "טרם חתם"));
 }
 
+/* ---------- הערות בתיק החייל (טלפון ומחשב). st שומר את מצב העריכה ---------- */
+function notesBox(s, st, opts) {
+  opts = opts || {};
+  const canEdit = state.user.can_edit;
+  const text = s.notes || "";
+  if (!st.editing) {
+    if (!text && !canEdit) return null;
+    const open = () => { st.editing = true; st.text = text; st.err = ""; render(false); setTimeout(() => { const t = document.querySelector('[data-keep="notes"]'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }, 0); };
+    /* במחשב, כשאין הערות: שורה דקה בלבד כדי לא לתפוס מקום בזמן החתמה */
+    if (!text && opts.compact) return h("button", { type: "button", class: "btn-link notes-add-slim", onclick: open }, icon("plus", 16), "הוסף הערה לחייל");
+    return h("section", { class: "notes-box" + (opts.compact ? " notes-compact" : "") },
+      h("div", { class: "row-between" },
+        h("h2", { class: opts.compact ? "label" : "sec" }, "הערות"),
+        canEdit ? h("button", { type: "button", class: "btn-link", onclick: open },
+          text ? "עריכה" : "הוסף הערה") : null),
+      text ? h("p", { class: "notes-text" }, text) : h("p", { class: "muted small" }, "אין הערות על החייל."));
+  }
+  const online = navigator.onLine;
+  const save = async () => {
+    if (st.busy) return;
+    st.busy = true; st.err = ""; render(false);
+    try {
+      const { status, data } = await api("/api/soldiers/" + s.id + "/notes", { notes: st.text || "" });
+      if (status === 401) { st.busy = false; needLogin(); return; }
+      if (status === 200) {
+        s.notes = data.notes || "";
+        await db.set("snapshot", state.snap);
+        st.editing = false;
+        toast("ההערות נשמרו");
+      } else {
+        st.err = status === 403 ? "אין לך הרשאה לפעולה הזו." : (data.error || "השמירה נכשלה. נסה שוב.");
+      }
+    } catch (e) {
+      st.err = "אין חיבור לשרת. נסה שוב כשיש קליטה.";
+    }
+    st.busy = false;
+    render(false);
+    if (!st.editing && opts.after) opts.after();
+  };
+  return h("section", { class: "notes-box notes-edit" + (opts.compact ? " notes-compact" : "") },
+    h("span", { class: opts.compact ? "label" : "sec" }, "הערות"),
+    h("textarea", {
+      class: "field notes-field", rows: "4", maxlength: "1000", "data-keep": "notes", "aria-label": "הערות על " + s.name,
+      placeholder: "למשל: מידה, ציוד שהובטח, מה חסר לו, מי אישר",
+      oninput: (e) => { st.text = e.target.value; },
+      onkeydown: (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); save(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); st.editing = false; render(false); if (opts.after) opts.after(); }
+      },
+    }, st.text || ""),
+    st.err ? h("p", { class: "error", role: "alert" }, st.err) : null,
+    online ? null : h("span", { class: "offline-note" }, icon("wifiOff", 16), "שמירת הערות צריכה קליטה"),
+    h("div", { class: "notes-actions" },
+      h("button", { type: "button", class: "btn btn-primary btn-sm", disabled: online && !st.busy ? null : true, onclick: save }, st.busy ? "שומר…" : "שמור"),
+      h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => { st.editing = false; st.err = ""; render(false); if (opts.after) opts.after(); } }, "ביטול")));
+}
+
 /* ---------- מסך 3: כרטיס חייל ---------- */
 function screenSoldier(scr) {
   const s = soldierById(scr.id);
@@ -549,6 +606,7 @@ function screenSoldier(scr) {
             canSign ? h("button", { type: "button", class: "btn-link", onclick: () => startSoldierOp(s.id, "found") }, "נמצא? סגירת חוסר") : null),
           h("div", { class: "chips" }, sh.map((x) => h("span", { class: "ichip ichip-danger" }, x.name + (x.qty > 1 ? " " + x.qty : ""))))) : null;
       })(),
+      notesBox(s, scr.notes || (scr.notes = {})),
       canSign ? soldierRecentOps(s) : null));
 }
 

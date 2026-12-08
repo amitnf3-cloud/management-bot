@@ -6,7 +6,7 @@ const DESK_MIN_WIDTH = 900;
 const isWide = () => window.matchMedia("(min-width: " + DESK_MIN_WIDTH + "px)").matches;
 
 function deskState() {
-  if (!state.desk) state.desk = { q: "", platoon: 0, onlyEmpty: false, hi: 0, sel: null, iq: "", ihi: 0, sig: null, err: "", last: null, drawing: false };
+  if (!state.desk) state.desk = { q: "", platoon: 0, onlyEmpty: false, hi: 0, sel: null, iq: "", ihi: 0, iopen: false, notes: {}, sig: null, err: "", last: null, drawing: false };
   return state.desk;
 }
 
@@ -32,7 +32,7 @@ function deskSelect(id) {
   d.sel = id;
   state.basket = { soldierId: id, items: new Map(), kits: new Set(), adding: false, q: "" };
   d.sig = { strokes: [], digits: "" };
-  d.err = ""; d.iq = ""; d.ihi = 0;
+  d.err = ""; d.iq = ""; d.ihi = 0; d.iopen = false; d.notes = {};
   render(false);
   deskFocus("ditem");
 }
@@ -40,7 +40,7 @@ function deskSelect(id) {
 function deskClear() {
   const d = deskState();
   if (deskBasketBusy() && !window.confirm("לבטל את הסל ולחזור לרשימה?")) return;
-  d.sel = null; d.sig = null; d.err = ""; d.iq = "";
+  d.sel = null; d.sig = null; d.err = ""; d.iq = ""; d.iopen = false; d.notes = {};
   state.basket = null;
   render(false);
   deskFocus("dq");
@@ -65,13 +65,18 @@ function deskParseItemQuery(text) {
   return { q: text.trim(), qty: 1 };
 }
 
+/* בלי טקסט: כל הציוד, כשהרשימה פתוחה (לחיצה על השדה, על הפלוס או חץ למטה) */
 function deskItemOptions(d) {
   const { q } = deskParseItemQuery(d.iq);
-  if (!q) return [];
+  if (!q) return d.iopen ? state.snap.items.slice() : [];
   return state.snap.items
     .filter((i) => i.name.includes(q))
     .sort((a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length)
     .slice(0, 8);
+}
+
+function deskScrollHi() {
+  setTimeout(() => { const el = document.querySelector(".desk-opts .desk-hi"); if (el) el.scrollIntoView({ block: "nearest" }); }, 0);
 }
 
 function deskAdd(item, qty) {
@@ -79,7 +84,8 @@ function deskAdd(item, qty) {
   const b = state.basket;
   if (!b) return;
   b.items.set(item.id, Math.min((b.items.get(item.id) || 0) + qty, 999));
-  d.iq = ""; d.ihi = 0;
+  /* מהרשימה המלאה ממשיכים לבחור עוד פריטים; מחיפוש חוזרים לשדה ריק */
+  if (d.iq.trim()) { d.iq = ""; d.ihi = 0; d.iopen = false; }
   render(false);
   deskFocus("ditem");
 }
@@ -157,14 +163,16 @@ function deskBasketCol(d) {
     type: "search", "data-keep": "ditem", class: "desk-input", placeholder: "הקלד פריט, אפשר עם כמות: מחסניות 6", "aria-label": "הוספת פריט",
     value: d.iq, autocomplete: "off",
     oninput: (e) => { d.iq = e.target.value; d.ihi = 0; render(false); },
+    onclick: () => { if (!d.iq.trim() && !d.iopen) { d.iopen = true; d.ihi = 0; render(false); deskFocus("ditem"); } },
     onkeydown: (e) => {
-      if (e.key === "ArrowDown" && opts.length) { e.preventDefault(); d.ihi = Math.min(d.ihi + 1, opts.length - 1); render(false); }
-      else if (e.key === "ArrowUp" && opts.length) { e.preventDefault(); d.ihi = Math.max(d.ihi - 1, 0); render(false); }
+      if (e.key === "ArrowDown" && !opts.length && !d.iq.trim()) { e.preventDefault(); d.iopen = true; d.ihi = 0; render(false); }
+      else if (e.key === "ArrowDown" && opts.length) { e.preventDefault(); d.ihi = Math.min(d.ihi + 1, opts.length - 1); render(false); deskScrollHi(); }
+      else if (e.key === "ArrowUp" && opts.length) { e.preventDefault(); d.ihi = Math.max(d.ihi - 1, 0); render(false); deskScrollHi(); }
       else if (e.key === "Enter") {
         e.preventDefault();
         if (opts[d.ihi]) deskAdd(opts[d.ihi], parsed.qty);
         else if (!d.iq.trim() && b.items.size) deskFocus("ddig");
-      } else if (e.key === "Escape") { e.preventDefault(); if (d.iq) { d.iq = ""; render(false); } else deskClear(); }
+      } else if (e.key === "Escape") { e.preventDefault(); if (d.iq) { d.iq = ""; render(false); } else if (d.iopen) { d.iopen = false; render(false); } else deskClear(); }
     },
   });
 
@@ -197,6 +205,7 @@ function deskBasketCol(d) {
         h("span", { class: "muted" }, platoonName(s.platoon_id) + (s.last4 ? " · מ״א ••••" + s.last4 : " · מ״א לא רשום"))),
       h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: deskClear }, "חייל אחר")),
     h("div", { class: "desk-scroll stack" },
+      notesBox(s, d.notes, { compact: true, after: () => deskFocus("ditem") }),
       held.length || sh.length ? h("div", { class: "stack-xs" },
         held.length ? h("div", { class: "chips" }, h("span", { class: "muted small" }, "כבר חתום על:"),
           held.map((x) => h("span", { class: "ichip" }, x.name + (x.qty > 1 ? " " + x.qty : "")))) : null,
@@ -209,12 +218,27 @@ function deskBasketCol(d) {
           h("span", { class: "row-sub" }, k.items.length + " פריטים"));
       })) : null,
       h("div", { class: "desk-add" },
-        h("label", { class: "search search-sm" }, icon("plus", 18), itemInput),
-        opts.length ? h("ul", { class: "desk-opts", role: "listbox" }, opts.map((i, n) =>
-          h("li", null, h("button", {
-            type: "button", class: "desk-opt" + (n === d.ihi ? " desk-hi" : ""), role: "option", "aria-selected": n === d.ihi ? "true" : "false",
-            onclick: () => deskAdd(i, parsed.qty),
-          }, h("span", { class: "grow" }, i.name + (parsed.qty > 1 ? " × " + parsed.qty : "")), h("span", { class: "muted small" }, "במחסן " + availableOf(i.id)))))) : null,
+        h("div", { class: "desk-add-row" },
+          h("button", {
+            type: "button", class: "desk-plus" + (d.iopen && !d.iq.trim() ? " desk-plus-on" : ""), "aria-label": d.iopen ? "סגור את רשימת הציוד" : "פתח את כל הציוד", "aria-expanded": d.iopen ? "true" : "false",
+            onclick: () => { d.iq = ""; d.iopen = !d.iopen; d.ihi = 0; render(false); deskFocus("ditem"); },
+          }, icon(d.iopen && !d.iq.trim() ? "x" : "plus", 20)),
+          h("label", { class: "search search-sm grow" }, itemInput)),
+        opts.length ? h("div", { class: "desk-opts-wrap" },
+          !d.iq.trim() ? h("div", { class: "desk-opts-head" },
+            h("span", null, "כל הציוד · " + opts.length + " פריטים"),
+            h("span", { class: "muted small" }, "לחיצה מוסיפה 1, אפשר כמה ברצף")) : null,
+          h("ul", { class: "desk-opts" + (d.iq.trim() ? "" : " desk-opts-all"), role: "listbox" }, opts.map((i, n) => {
+            const inBasket = b.items.get(i.id) || 0;
+            return h("li", null, h("button", {
+              type: "button", class: "desk-opt" + (n === d.ihi ? " desk-hi" : "") + (inBasket ? " desk-opt-in" : ""), role: "option", "aria-selected": n === d.ihi ? "true" : "false",
+              onclick: () => deskAdd(i, parsed.qty),
+            },
+              h("span", { class: "desk-opt-mark", "aria-hidden": "true" }, inBasket ? icon("check", 14) : icon("plus", 14)),
+              h("span", { class: "grow" }, i.name + (parsed.qty > 1 ? " × " + parsed.qty : "")),
+              inBasket ? h("span", { class: "desk-opt-qty" }, "בסל " + inBasket) : null,
+              h("span", { class: "muted small" }, "במחסן " + availableOf(i.id))));
+          }))) : null,
         d.iq.trim() && !opts.length ? h("p", { class: "muted small" }, "אין פריט כזה ברשימה.") : null),
       rows.length ? h("ul", { class: "list" }, rows) : h("p", { class: "muted center" }, "הסל ריק. בחר ערכה או הקלד פריט.")));
 }
