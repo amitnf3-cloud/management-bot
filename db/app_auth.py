@@ -14,7 +14,7 @@ from typing import Optional
 from db.operations import get_conn
 
 CODE_TTL = timedelta(minutes=5)
-SESSION_TTL = timedelta(days=30)
+SESSION_TTL = timedelta(days=60)
 
 
 def _hash(value: str) -> str:
