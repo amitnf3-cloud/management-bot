@@ -12,9 +12,9 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/app.css?v=9">
-<script src="/desk.js?v=9" defer></script>
-<script src="/app.js?v=9" defer></script>
+<link rel="stylesheet" href="/app.css?v=10">
+<script src="/desk.js?v=10" defer></script>
+<script src="/app.js?v=10" defer></script>
 </head>
 <body>
 <div id="app" class="app">
@@ -36,31 +36,47 @@
     </header>
 
     <form id="login-form" class="stack pad" novalidate>
-      <div class="card step">
-        <span class="step-num" aria-hidden="true">1</span>
-        <span>פתח את הבוט בטלגרם ולחץ <b>"קוד כניסה לאפליקציה"</b></span>
+      <fieldset id="login-pw" class="card card-strong stack">
+        <legend class="sr-only">טלפון וסיסמה</legend>
+        <label class="stack-sm">
+          <span class="sec small">מספר טלפון</span>
+          <input id="login-phone" class="field field-ltr" type="tel" inputmode="numeric" autocomplete="username" maxlength="16" placeholder="05X-XXXXXXX">
+        </label>
+        <label class="stack-sm">
+          <span class="sec small">סיסמה</span>
+          <input id="login-password" class="field field-ltr" type="password" autocomplete="current-password" maxlength="128">
+        </label>
+      </fieldset>
+
+      <div id="login-code" class="stack" hidden>
+        <div class="card step">
+          <span class="step-num" aria-hidden="true">1</span>
+          <span>פתח את הבוט בטלגרם ולחץ <b>"קוד כניסה לאפליקציה"</b></span>
+        </div>
+
+        <fieldset class="card card-strong stack">
+          <legend class="sr-only">קוד כניסה</legend>
+          <span><span class="step-num" aria-hidden="true">2</span> הקלד את הקוד שהבוט שלח (תקף 5 דקות):</span>
+          <div class="otp" dir="ltr" id="otp">
+            <input inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="ספרה 1">
+            <input inputmode="numeric" maxlength="1" aria-label="ספרה 2">
+            <input inputmode="numeric" maxlength="1" aria-label="ספרה 3">
+            <input inputmode="numeric" maxlength="1" aria-label="ספרה 4">
+            <input inputmode="numeric" maxlength="1" aria-label="ספרה 5">
+            <input inputmode="numeric" maxlength="1" aria-label="ספרה 6">
+          </div>
+        </fieldset>
       </div>
 
-      <fieldset class="card card-strong stack">
-        <legend class="sr-only">קוד כניסה</legend>
-        <span><span class="step-num" aria-hidden="true">2</span> הקלד את הקוד שהבוט שלח (תקף 5 דקות):</span>
-        <div class="otp" dir="ltr" id="otp">
-          <input inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="ספרה 1">
-          <input inputmode="numeric" maxlength="1" aria-label="ספרה 2">
-          <input inputmode="numeric" maxlength="1" aria-label="ספרה 3">
-          <input inputmode="numeric" maxlength="1" aria-label="ספרה 4">
-          <input inputmode="numeric" maxlength="1" aria-label="ספרה 5">
-          <input inputmode="numeric" maxlength="1" aria-label="ספרה 6">
-        </div>
-        <p id="login-error" class="error" role="alert" hidden></p>
-      </fieldset>
+      <p id="login-error" class="error" role="alert" hidden></p>
+
+      <button type="submit" id="login-btn" class="btn btn-primary btn-xl">כניסה</button>
+      <button type="button" id="login-switch" class="btn-link">יש לי קוד מהבוט</button>
 
       <div id="install-hint" class="card soft stack-sm">
         <b>כדי שיעבוד גם בלי קליטה: הוסף למסך הבית</b>
         <span class="muted-dark">אייפון: כפתור השיתוף בספארי ואז "הוסף למסך הבית".<br>אנדרואיד: התפריט בכרום ואז "התקן אפליקציה".</span>
       </div>
-
-      <button type="submit" id="login-btn" class="btn btn-primary btn-xl">כניסה</button>
     </form>
   </section>
 
