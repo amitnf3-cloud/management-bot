@@ -9,6 +9,7 @@ from db.operations import get_conn
 from db.signoffs import SignoffError
 
 MAX_NAME = 80
+MAX_NOTES = 1000
 
 
 def _clean_name(name: Optional[str]) -> str:
@@ -108,6 +109,25 @@ def update(soldier_id: int, name: Optional[str], platoon_id: Optional[int], pers
             cur.execute("UPDATE soldiers SET personal_number = %s WHERE id = %s", (pn, soldier_id))
         conn.commit()
         return {"id": soldier_id}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def set_notes(soldier_id: int, notes: Optional[str]) -> dict:
+    """הערות חופשיות בתיק החייל. טקסט ריק מוחק את ההערות."""
+    text = (notes or "").strip()
+    if len(text) > MAX_NOTES:
+        raise SignoffError("ההערות ארוכות מדי (עד " + str(MAX_NOTES) + " תווים)")
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        _active_soldier(cur, soldier_id)
+        cur.execute("UPDATE soldiers SET notes = %s WHERE id = %s", (text or None, soldier_id))
+        conn.commit()
+        return {"id": soldier_id, "notes": text}
     except Exception:
         conn.rollback()
         raise

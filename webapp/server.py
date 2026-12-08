@@ -362,6 +362,16 @@ def soldier_update(soldier_id: int, body: SoldierIn, request: Request):
     return _admin_call(soldiers_admin.update, soldier_id, body.name, body.platoon_id, body.personal_number)
 
 
+class NotesIn(BaseModel):
+    notes: Optional[str] = Field(default=None, max_length=1000)
+
+
+@app.post("/api/soldiers/{soldier_id}/notes")
+def soldier_notes(soldier_id: int, body: NotesIn, request: Request):
+    _admin(request)
+    return _admin_call(soldiers_admin.set_notes, soldier_id, body.notes)
+
+
 @app.post("/api/soldiers/{soldier_id}/remove")
 def soldier_remove(soldier_id: int, request: Request):
     user = _admin(request)
