@@ -366,7 +366,7 @@ function topbar(title, sub, opts) {
   opts = opts || {};
   return h("header", { class: "bar" + (opts.dark ? " bar-dark" : "") },
     h("div", { class: "bar-row" },
-      h("button", { type: "button", class: "icon-btn", "aria-label": "חזרה", onclick: back }, icon("back")),
+      h("button", { type: "button", class: "icon-btn", "aria-label": "חזרה", onclick: opts.onBack || back }, icon("back")),
       h("div", { class: "bar-titles" },
         sub ? h("span", { class: "bar-sub" }, sub) : null,
         h("h1", { class: "bar-title" }, title)),
@@ -2073,7 +2073,7 @@ async function stockSave(scr, item) {
 
 /* ===================== זיכוי, דיווח חוסר, נמצא ===================== */
 function startSoldierOp(soldierId, kind) {
-  state.sop = { soldierId, kind, qty: new Map(), busy: false };
+  state.sop = { soldierId, kind, qty: new Map(), busy: false, review: false };
   go("soldierop", { id: soldierId, kind });
 }
 
@@ -2094,6 +2094,8 @@ function screenSoldierOp(scr) {
   const first = s.name.split(" ")[0];
   const title = { return: "מה " + first + " מחזיר?", shortage: "מה חסר ל" + first + "?", found: "מה נמצא?" }[kind];
   const sub = { return: "זיכוי · חוזר למחסן", shortage: "דיווח חוסר · לא חוזר למחסן", found: "סגירת חוסר · חוזר למחסן" }[kind];
+  if (b.review && b.qty.size) return screenSoldierOpReview(s, b, source);
+  b.review = false;
   const set = (id, q, max) => { q = Math.max(0, Math.min(q, max)); if (q) b.qty.set(id, q); else b.qty.delete(id); render(false); };
   let units = 0;
   for (const q of b.qty.values()) units += q;
@@ -2116,7 +2118,11 @@ function screenSoldierOp(scr) {
             h("span", { class: "row-sub" }, (kind === "found" ? "חסר " : "רשום עליו ") + x.qty)),
           h("span", { class: "stepper" },
             h("button", { type: "button", class: "step-btn", "aria-label": "הפחת " + x.name, disabled: q ? null : true, onclick: () => set(x.id, q - 1, x.qty) }, icon("minus", 20)),
-            h("span", { class: "step-val", "aria-live": "polite" }, String(q)),
+            x.qty > 1 ? h("input", {
+              class: "qty-input", type: "text", inputmode: "numeric", maxlength: "4", autocomplete: "off",
+              "data-keep": "sopq" + x.id, value: q ? String(q) : "", placeholder: "0", "aria-label": "כמות " + x.name,
+              oninput: (e) => { const n = parseInt(e.target.value.replace(/\D/g, ""), 10); set(x.id, isNaN(n) ? 0 : n, x.qty); },
+            }) : h("span", { class: "step-val", "aria-live": "polite" }, String(q)),
             h("button", { type: "button", class: "step-btn step-plus", "aria-label": "הוסף " + x.name, disabled: q < x.qty ? null : true, onclick: () => set(x.id, q + 1, x.qty) }, icon("plus", 20))));
       })) : h("p", { class: "card muted center" }, kind === "found" ? "אין חוסרים פתוחים." : "החייל לא חתום על ציוד."),
       h("p", { class: "note" }, icon("info", 18), h("span", null,
@@ -2124,9 +2130,38 @@ function screenSoldierOp(scr) {
           : kind === "found" ? "החוסר נסגר והפריט חוזר למחסן."
             : "הציוד יורד מהחייל וחוזר למחסן. אפשר לבטל אחר כך."))),
     h("footer", { class: "footer" },
-      h("button", { type: "button", class: "btn btn-xl btn-split " + (kind === "shortage" ? "btn-danger-solid" : "btn-primary"), disabled: units && !b.busy ? null : true, onclick: submitSoldierOp },
+      h("button", { type: "button", class: "btn btn-xl btn-split " + (kind === "shortage" ? "btn-danger-solid" : "btn-primary"), disabled: units && !b.busy ? null : true, onclick: () => { b.review = true; render(true); } },
         h("span", null, { return: "שמור זיכוי", shortage: "דווח חוסר", found: "סגור חוסר" }[kind]),
         units ? h("span", { class: "badge" }, units + " יח׳ · " + b.qty.size + " סוגים") : null)));
+}
+
+/* מסך אישור לפני שמירה: מציג בדיוק מה נרשם, כדי שלא יסמנו "החזיר" בטעות */
+function screenSoldierOpReview(s, b, source) {
+  const kind = b.kind;
+  const first = s.name.split(" ")[0];
+  const names = new Map(source.map((x) => [x.id, x.name]));
+  const rows = Array.from(b.qty, ([id, qty]) => ({ id, qty, name: names.get(id) || "פריט" }));
+  const units = rows.reduce((n, r) => n + r.qty, 0);
+  const edit = () => { b.review = false; render(true); };
+  const head = {
+    return: "אלה הפריטים ש" + first + " מחזיר למחסן. בדוק שכל פריט באמת הוחזר לפני האישור.",
+    shortage: "אלה הפריטים שיירשמו כחסרים אצל " + first + ".",
+    found: "אלה החוסרים של " + first + " שייסגרו, והפריטים יחזרו למחסן.",
+  }[kind];
+  return h("div", { class: "screen screen-footer" },
+    topbar("שים לב, לפני אישור", { return: "זיכוי", shortage: "דיווח חוסר", found: "סגירת חוסר" }[kind] + " · " + s.name, { noMenu: true, onBack: edit }),
+    h("main", { class: "stack pad" },
+      h("p", { class: "note note-warn" }, icon("warn", 18), h("span", null, head)),
+      h("ul", { class: "list" }, rows.map((r) =>
+        h("li", { class: "row" },
+          h("span", { class: "row-main" }, h("span", { class: "row-title" }, r.name)),
+          h("span", { class: "review-qty" }, r.qty + " יח׳")))),
+      h("p", { class: "muted center" }, "סה״כ " + units + " יח׳ · " + rows.length + " סוגים")),
+    h("footer", { class: "footer" },
+      h("div", { class: "two" },
+        h("button", { type: "button", class: "btn btn-xl " + (kind === "shortage" ? "btn-danger-solid" : "btn-primary"), disabled: b.busy ? true : null, onclick: submitSoldierOp },
+          icon("check", 20), { return: "אישור זיכוי", shortage: "אישור חוסר", found: "אישור סגירה" }[kind]),
+        h("button", { type: "button", class: "btn btn-ghost btn-xl", onclick: edit }, "חזרה לתיקון"))));
 }
 
 async function submitSoldierOp() {

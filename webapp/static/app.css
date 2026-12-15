@@ -459,3 +459,8 @@ p { margin: 0; }
 .field-ltr { direction: ltr; text-align: right; }
 .field-ltr::placeholder { text-align: right; }
 #login-switch { align-self: center; }
+
+/* אישור לפני זיכוי / חוסר */
+.note-warn { background: #FFF4E5; color: #6B3300; }
+.note-warn svg { color: #B45309; }
+.review-qty { flex: none; font-size: 19px; font-weight: 800; }

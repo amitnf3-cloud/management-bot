@@ -18,7 +18,7 @@ from telegram.ext import (
 )
 
 from db import operations as ops
-from db.catalog import KITS, QTY_ITEMS
+from db.catalog import ITEM_ALIASES, KITS, QTY_ITEMS
 from db.excel_export import build_full_report, build_shortage_report, build_battalion_inventory_report
 from bot import access
 from db import app_auth, app_users
@@ -635,7 +635,11 @@ async def choose_item(update: Update, context: ContextTypes.DEFAULT_TYPE):
         kit = KITS[data]
         lines, missing = [], []
         for item_name, qty in kit["items"]:
-            item_id = ops.get_equipment_type_id_by_name(item_name)
+            item_id = None
+            for name in [item_name] + ITEM_ALIASES.get(item_name, []):
+                item_id = ops.get_equipment_type_id_by_name(name)
+                if item_id is not None:
+                    break
             if item_id is None:
                 missing.append(item_name)
                 continue
