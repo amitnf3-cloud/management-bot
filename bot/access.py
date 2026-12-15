@@ -23,6 +23,20 @@ def can_edit(telegram_id: str) -> bool:
     return get_access_level(telegram_id) in ("full", "mefaleg")
 
 
+def only_platoon(telegram_id: str) -> Optional[int]:
+    """משתמש צפייה ששויך למחלקה רואה רק אותה. None = כל הפלוגה."""
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT access_level, platoon_id FROM bot_users WHERE telegram_id = %s", (str(telegram_id),))
+        row = cur.fetchone()
+        if not row or row["access_level"] != "view_only":
+            return None
+        return row["platoon_id"]
+    finally:
+        conn.close()
+
+
 def can_edit_battalion(telegram_id: str) -> bool:
     return get_access_level(telegram_id) == "mefaleg"
 

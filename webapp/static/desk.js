@@ -295,7 +295,14 @@ function deskLastStrip(d) {
   return h("div", { class: "desk-last" + (voided ? " desk-last-void" : op.status === "rejected" ? " desk-last-err" : "") },
     icon(voided ? "undo" : "check", 20),
     h("span", { class: "grow" }, h("b", null, (voided ? "בוטלה ההחתמה ל" : "הוחתם ") + name), " · " + units + " יח׳ · " + status),
+    !voided ? waDeskLink(op) : null,
     !voided && op.status !== "rejected" ? h("button", { type: "button", class: "btn-link", onclick: () => confirmVoid(op.client_op_id, name) }, "ביטול") : null);
+}
+
+function waDeskLink(op) {
+  // בעמדת המחשב: נפתח וואטסאפ במחשב עם ההודעה המוכנה לחייל.
+  const href = waSummaryHref(op);
+  return href ? h("a", { class: "btn-link desk-wa", href, target: "_blank", rel: "noopener noreferrer" }, icon("chat", 18), "סיכום בוואטסאפ") : null;
 }
 
 function deskSignCol(d) {

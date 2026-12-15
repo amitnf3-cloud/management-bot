@@ -126,6 +126,20 @@ def _clean_phone(phone: Optional[str]) -> str:
     return norm
 
 
+def _clean_platoon(cur, level: str, platoon_id: Optional[int]) -> Optional[int]:
+    """מחלקה למשתמש צפייה: מספר מחלקה, או 0 לכל הפלוגה. לשאר ההרשאות אין מחלקה."""
+    if level != "view_only":
+        return None
+    if platoon_id is None:
+        raise SignoffError("בחר מחלקה, או כל הפלוגה")
+    if platoon_id == 0:
+        return None
+    cur.execute("SELECT id FROM platoons WHERE id = %s", (platoon_id,))
+    if not cur.fetchone():
+        raise SignoffError("המחלקה לא נמצאה")
+    return platoon_id
+
+
 def _claim_phone(cur, phone: str, user_id: Optional[int] = None) -> None:
     cur.execute("SELECT id FROM bot_users WHERE phone = %s AND id <> %s", (phone, user_id or 0))
     if cur.fetchone():
@@ -138,6 +152,8 @@ def _row_public(row: dict, me_id: str) -> dict:
         "name": row["display_name"] or "משתמש",
         "phone": row["phone"],
         "level": row["access_level"],
+        "platoon_id": row["platoon_id"],
+        "platoon_name": row["platoon_name"],
         "has_password": bool(row["password_hash"]),
         "telegram": not str(row["telegram_id"]).startswith(APP_ID_PREFIX),
         "me": row["telegram_id"] == me_id,
@@ -148,7 +164,11 @@ def list_users(me_id: str) -> list:
     conn = get_conn()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT id, telegram_id, display_name, access_level, phone, password_hash FROM bot_users")
+        cur.execute(
+            """SELECT u.id, u.telegram_id, u.display_name, u.access_level, u.phone, u.password_hash,
+                      u.platoon_id, p.name AS platoon_name
+               FROM bot_users u LEFT JOIN platoons p ON p.id = u.platoon_id"""
+        )
         rows = [_row_public(r, me_id) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -161,7 +181,7 @@ def _full_count(cur) -> int:
     return cur.fetchone()["n"]
 
 
-def add_user(name: str, phone: str, level: str, password: str) -> dict:
+def add_user(name: str, phone: str, level: str, password: str, platoon_id: Optional[int] = None) -> dict:
     name, phone, level = _clean_name(name), _clean_phone(phone), _clean_level(level)
     pw_hash = hash_password(check_password_rules(password))
     conn = get_conn()
@@ -169,10 +189,11 @@ def add_user(name: str, phone: str, level: str, password: str) -> dict:
         cur = conn.cursor()
         cur.execute("LOCK TABLE bot_users IN SHARE ROW EXCLUSIVE MODE")
         _claim_phone(cur, phone)
+        platoon = _clean_platoon(cur, level, platoon_id)
         cur.execute(
-            """INSERT INTO bot_users (telegram_id, display_name, access_level, phone, password_hash)
-               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
-            (APP_ID_PREFIX + secrets.token_hex(8), name, level, phone, pw_hash),
+            """INSERT INTO bot_users (telegram_id, display_name, access_level, phone, password_hash, platoon_id)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (APP_ID_PREFIX + secrets.token_hex(8), name, level, phone, pw_hash, platoon),
         )
         new_id = cur.fetchone()["id"]
         conn.commit()
@@ -182,7 +203,8 @@ def add_user(name: str, phone: str, level: str, password: str) -> dict:
 
 
 def update_user(user_id: int, me_id: str, name: Optional[str] = None, phone: Optional[str] = None,
-                level: Optional[str] = None, password: Optional[str] = None) -> dict:
+                level: Optional[str] = None, password: Optional[str] = None,
+                platoon_id: Optional[int] = None) -> dict:
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -204,6 +226,14 @@ def update_user(user_id: int, me_id: str, name: Optional[str] = None, phone: Opt
             if row["access_level"] == "full" and _full_count(cur) <= 1:
                 raise SignoffError("חייב להישאר לפחות משתמש אחד עם הרשאה מלאה")
             cur.execute("UPDATE bot_users SET access_level = %s WHERE id = %s", (level, user_id))
+        new_level = level if level is not None else row["access_level"]
+        if new_level != "view_only":
+            # מחלקה שייכת רק לצפייה בלבד. משתמש שקיבל הרשאה אחרת רואה את כל הפלוגה.
+            cur.execute("UPDATE bot_users SET platoon_id = NULL WHERE id = %s", (user_id,))
+        elif platoon_id is not None or level == "view_only" and row["access_level"] != "view_only":
+            # מי שהופך לצפייה בלבד חייב לקבל מחלקה (או כל הפלוגה) באותה שמירה.
+            cur.execute("UPDATE bot_users SET platoon_id = %s WHERE id = %s",
+                        (_clean_platoon(cur, "view_only", platoon_id), user_id))
         if password is not None:
             cur.execute("UPDATE bot_users SET password_hash = %s WHERE id = %s",
                         (hash_password(check_password_rules(password)), user_id))

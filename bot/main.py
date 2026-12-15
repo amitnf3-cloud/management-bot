@@ -361,8 +361,9 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # -------- פעולות בפועל --------
     if action == "report":
+        allowed = access.only_platoon(tg_id)
         buttons = [[InlineKeyboardButton(p["name"], callback_data=f"rp_{p['id']}")]
-                   for p in ops.get_platoons()]
+                   for p in ops.get_platoons() if allowed is None or p["id"] == allowed]
         buttons.append(MAIN_MENU_BUTTON)
         await query.edit_message_text("בחר מחלקה לדוח:", reply_markup=InlineKeyboardMarkup(buttons))
         return CHOOSE_PLATOON
@@ -531,6 +532,11 @@ async def choose_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("rp_"):
         platoon_id = int(data.split("_")[1])
+        allowed = access.only_platoon(str(tg_id))
+        if allowed is not None and platoon_id != allowed:
+            await query.edit_message_text("אין לך הרשאה לדוח של מחלקה אחרת.",
+                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+            return ConversationHandler.END
         rows = ops.get_platoon_report(platoon_id)
         if not rows:
             text = "אין נתונים למחלקה זו עדיין."
@@ -546,6 +552,10 @@ async def choose_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     if data.startswith("ms_"):
+        if not access.can_edit(str(tg_id)):
+            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
+                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+            return ConversationHandler.END
         target = data.split("_", 1)[1]
         platoon_id = None if target == "all" else int(target)
         no_items_rows = ops.get_soldiers_with_nothing(platoon_id)

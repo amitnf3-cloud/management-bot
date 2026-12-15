@@ -96,7 +96,7 @@ def token_hash(token: Optional[str]) -> str:
 
 
 def get_session_user(token: Optional[str]) -> Optional[dict]:
-    """מחזיר את המשתמש (מזהה, שם, רמת הרשאה) למפתח תקף של משתמש שעדיין רשום."""
+    """מחזיר את המשתמש (מזהה, שם, רמת הרשאה, מחלקה) למפתח תקף של משתמש שעדיין רשום."""
     if not token:
         return None
     now = datetime.utcnow()
@@ -104,8 +104,10 @@ def get_session_user(token: Optional[str]) -> Optional[dict]:
     try:
         cur = conn.cursor()
         cur.execute(
-            """SELECT s.id AS session_id, s.telegram_id, u.display_name, u.access_level
+            """SELECT s.id AS session_id, s.telegram_id, u.display_name, u.access_level,
+                      u.platoon_id, p.name AS platoon_name
                FROM app_sessions s JOIN bot_users u ON u.telegram_id = s.telegram_id
+               LEFT JOIN platoons p ON p.id = u.platoon_id
                WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > %s""",
             (_hash(token), now),
         )

@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.9.0";
+const APP_VERSION = "0.10.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -47,6 +47,7 @@ const ICONS = {
   menu: ["M4 6h16M4 12h16M4 18h16"],
   x: ["M6 6l12 12M18 6L6 18"],
   key: ["C8,15,4", "M11 12l9-9M17 6l3 3M15 8l2 2"],
+  chat: ["M4 5h16v11H10l-6 4z", "M8 9.5h8M8 12.5h5"],
 };
 function icon(name, size = 22, cls = "") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -400,7 +401,9 @@ function screenHome() {
             icon("down", 30),
             h("span", { class: "tile-text" }, h("span", { class: "tile-title" }, isWide() ? "עמדת החתמה" : "החתמה"),
               h("span", { class: "tile-sub" }, isWide() ? "חיפוש, סל ואישור במסך אחד, מהמקלדת" : "ציוד יוצא לחייל")))
-        : h("div", { class: "card soft" }, "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
+        : h("div", { class: "card soft" }, u.platoon_id && state.snap.platoons.length
+            ? "יש לך הרשאת צפייה ב" + platoonName(u.platoon_id) + ". אפשר לחפש חייל מהמחלקה ולראות על מה הוא חתום."
+            : "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
       h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
         icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
         icon("chev", 20, "chev")),
@@ -891,6 +894,33 @@ async function submitSignoff() {
   sync();
 }
 
+/* ---------- סיכום החתמה לחייל בוואטסאפ ----------
+   פותח את הוואטסאפ של המחתים עם הודעה מוכנה למספר של החייל. ההודעה נשלחת רק כשלוחצים שלח
+   בוואטסאפ עצמו. בלי שירות חיצוני ובלי עלות. */
+function waSummaryHref(op) {
+  const s = soldierById(op.soldier_id);
+  if (!s || !s.phone) return null;
+  const d = new Date(op.client_time || Date.now());
+  const date = d.getDate() + "." + (d.getMonth() + 1) + "." + d.getFullYear();
+  const lines = op.items.map((it) => {
+    const item = itemById(it.id);
+    return "• " + (item ? item.name : "פריט") + (it.qty > 1 ? " × " + it.qty : "");
+  });
+  const units = op.items.reduce((n, i) => n + i.qty, 0);
+  const text = ["שלום " + s.name.split(" ")[0] + ",", "זה הציוד שחתמת עליו היום (" + date + "):", ""]
+    .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
+  return "https://wa.me/972" + s.phone.slice(1) + "?text=" + encodeURIComponent(text);
+}
+
+function waSummaryButton(op, cls) {
+  const href = waSummaryHref(op);
+  if (href) return h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer" }, icon("chat", 20), "שלח לחייל סיכום בוואטסאפ");
+  const s = soldierById(op.soldier_id);
+  if (!s || !state.user.can_edit) return null;
+  return h("button", { type: "button", class: "btn-link", onclick: () => go("soldieredit", { id: s.id }) },
+    "אין טלפון ל" + s.name.split(" ")[0] + ". הוסף כדי לשלוח לו סיכום בוואטסאפ");
+}
+
 /* ---------- מסך 6: בוצע ---------- */
 function screenDone(scr) {
   const op = state.ops.find((o) => o.client_op_id === scr.op);
@@ -930,6 +960,7 @@ function screenDone(scr) {
       h("span", { class: "done-sub" }, op.items.length + " סוגי פריטים · " + units + " יחידות · " + (op.method === "signature" ? "חתימה התקבלה" : "אושר בספרות")),
       status),
     h("main", { class: "stack pad" },
+      voided ? null : waSummaryButton(op, "btn btn-ghost btn-xl btn-wa"),
       voided ? null : h("button", { type: "button", class: "btn btn-danger btn-xl", onclick: () => confirmVoid(op.client_op_id, name) },
         icon("undo", 20), "בטל את ההחתמה הזו"),
       h("div", { class: "two" },
@@ -1726,7 +1757,7 @@ function screenSoldierEdit(scr) {
   const isNew = !scr.id;
   const s = isNew ? null : soldierById(scr.id);
   if (!isNew && !s) return h("div", { class: "screen" }, topbar("החייל לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר מהמערכת."));
-  if (!scr.form) scr.form = { name: s ? s.name : "", platoon: s ? s.platoon_id : (scr.platoon || 0), pn: "", error: "", busy: false };
+  if (!scr.form) scr.form = { name: s ? s.name : "", platoon: s ? s.platoon_id : (scr.platoon || 0), pn: "", phone: s && s.phone ? s.phone : "", error: "", busy: false };
   const f = scr.form;
   const held = s ? holdingsOf(s.id) : [];
   const online = navigator.onLine;
@@ -1749,6 +1780,13 @@ function screenSoldierEdit(scr) {
           class: "field", type: "text", inputmode: "numeric", "data-keep": "spn", maxlength: "12", autocomplete: "off", value: f.pn,
           placeholder: s && s.last4 ? "שמור, מסתיים ב־" + s.last4 + ". השאר ריק כדי לא לשנות" : "מאפשר אישור ב־4 ספרות עם בדיקה", oninput: (e) => { f.pn = e.target.value; },
         })),
+      h("label", { class: "stack-sm" },
+        h("span", { class: "sec small" }, "טלפון (לא חובה)"),
+        h("input", {
+          class: "field field-ltr", type: "tel", inputmode: "numeric", "data-keep": "sphone", maxlength: "16", autocomplete: "off", value: f.phone,
+          placeholder: "05X-XXXXXXX", oninput: (e) => { f.phone = e.target.value; },
+        }),
+        h("span", { class: "muted small" }, "בסוף ההחתמה אפשר לשלוח לו בוואטסאפ את רשימת הציוד שחתם עליו.")),
       !isNew && held.length ? h("section", { class: "card stack-sm" },
         h("h2", { class: "sec small" }, "חתום כרגע על"),
         h("div", { class: "chips" }, held.map((x) => h("span", { class: "ichip" }, x.name + " " + x.qty))),
@@ -1787,9 +1825,15 @@ async function soldierSave(scr, s) {
   if (!f.platoon) { f.error = "בחר מחלקה"; render(false); return; }
   const pn = f.pn.replace(/\D/g, "");
   if (pn && (pn.length < 4 || pn.length > 12)) { f.error = "מספר אישי לא תקין"; render(false); return; }
+  let phone = f.phone.replace(/\D/g, "");
+  if (phone.startsWith("972")) phone = "0" + phone.slice(3);
+  if (phone && !/^0\d{9}$/.test(phone)) { f.error = "מספר טלפון לא תקין"; render(false); return; }
   let res;
-  if (!s) res = await soldierCall("/api/soldiers", { name, platoon_id: f.platoon, personal_number: pn || null }, scr);
-  else res = await soldierCall("/api/soldiers/" + s.id, { name: name !== s.name ? name : null, platoon_id: f.platoon !== s.platoon_id ? f.platoon : null, personal_number: pn || null }, scr);
+  if (!s) res = await soldierCall("/api/soldiers", { name, platoon_id: f.platoon, personal_number: pn || null, phone: phone || null }, scr);
+  else res = await soldierCall("/api/soldiers/" + s.id, {
+    name: name !== s.name ? name : null, platoon_id: f.platoon !== s.platoon_id ? f.platoon : null, personal_number: pn || null,
+    phone: phone !== (s.phone || "") ? phone : null,
+  }, scr);
   if (!res) return;
   await loadSnapshot();
   if (!s) toast(name + " נוסף ל" + platoonName(f.platoon));
@@ -1814,8 +1858,9 @@ const LEVEL_NAMES = { full: "הרשאה מלאה", mefaleg: "מפל״ג", view_o
 const LEVEL_HINTS = {
   full: "הכל: החתמת חיילים, מחסן, מול הגדוד, וניהול משתמשים",
   mefaleg: "מול הגדוד, מחסן וניהול חיילים. בלי החתמת חיילים",
-  view_only: "רק צפייה בדוחות",
+  view_only: "רק צפייה בדוחות, בלי אפשרות לשנות שום דבר",
 };
+const userScope = (u) => (u.level !== "view_only" ? null : u.platoon_name || "כל הפלוגה");
 const phoneLabel = (p) => (p && p.length === 10 ? p.slice(0, 3) + "-" + p.slice(3) : p || "");
 
 async function loadUsers(scr) {
@@ -1848,7 +1893,7 @@ function screenUsers(scr) {
           h("span", { class: "avatar" }, initials(u.name)),
           h("span", { class: "row-main" },
             h("span", { class: "row-title" }, u.name + (u.me ? " (אתה)" : "")),
-            h("span", { class: "row-sub" }, [LEVEL_NAMES[u.level] || u.level,
+            h("span", { class: "row-sub" }, [LEVEL_NAMES[u.level] || u.level, userScope(u),
               u.phone ? phoneLabel(u.phone) : "בלי טלפון",
               u.phone && !u.has_password ? "בלי סיסמה" : null,
               u.telegram ? "מחובר לבוט" : null].filter(Boolean).join(" · "))),
@@ -1865,7 +1910,11 @@ function screenUserEdit(scr) {
   const isNew = !scr.id;
   const u = isNew ? null : (state.users || []).find((x) => x.id === scr.id);
   if (!isNew && !u) return h("div", { class: "screen" }, topbar("המשתמש לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר."));
-  if (!scr.form) scr.form = { name: u ? u.name : "", phone: u && u.phone ? u.phone : "", level: u ? u.level : "full", password: "", error: "", busy: false };
+  if (!scr.form) scr.form = {
+    name: u ? u.name : "", phone: u && u.phone ? u.phone : "", level: u ? u.level : "full", password: "", error: "", busy: false,
+    // מחלקה לצפייה בלבד: מספר מחלקה, 0 = כל הפלוגה, null = עוד לא נבחר.
+    platoon: u && u.level === "view_only" ? (u.platoon_id || 0) : null,
+  };
   const f = scr.form;
   const online = navigator.onLine;
   const pwLabel = isNew ? "סיסמה (לפחות 6 תווים)" : (u.has_password ? "סיסמה חדשה (השאר ריק כדי לא לשנות)" : "סיסמה (עוד לא נקבעה)");
@@ -1887,6 +1936,16 @@ function screenUserEdit(scr) {
             onclick: () => { f.level = lv; render(false); },
           }, LEVEL_NAMES[lv]))),
         h("span", { class: "muted small" }, LEVEL_HINTS[f.level])),
+      f.level === "view_only" ? h("section", { class: "stack-sm" },
+        h("h2", { class: "sec small" }, "מה הוא רואה"),
+        h("div", { class: "chips", role: "group", "aria-label": "בחירת מחלקה" },
+          state.snap.platoons.map((p) => ({ id: p.id, label: shortPlatoon(p.name) })).concat([{ id: 0, label: "כל הפלוגה" }]).map((p) => h("button", {
+            type: "button", class: "chip" + (f.platoon === p.id ? " chip-on" : ""), "aria-pressed": f.platoon === p.id ? "true" : "false",
+            onclick: () => { f.platoon = p.id; render(false); },
+          }, p.label))),
+        h("span", { class: "muted small" }, f.platoon === null ? "בחר את המחלקה שלו. הוא יראה רק את החיילים והציוד שלה."
+          : f.platoon === 0 ? "יראה את הדוחות של כל המחלקות, למשל מ״פ או סמ״פ."
+          : "יראה רק את החיילים והציוד של המחלקה הזו, באפליקציה ובבוט.")) : null,
       h("label", { class: "stack-sm" },
         h("span", { class: "sec small" }, pwLabel),
         h("input", { class: "field field-ltr", type: "text", "data-keep": "upw", maxlength: "128", autocomplete: "new-password", autocapitalize: "off", spellcheck: "false", value: f.password, oninput: (e) => { f.password = e.target.value; } }),
@@ -1913,13 +1972,16 @@ async function userSave(scr, u) {
   if (name.length < 2) { f.error = "חסר שם"; render(false); return; }
   if (phone.length < 9) { f.error = "חסר מספר טלפון"; render(false); return; }
   if ((!u || f.password) && f.password.length < 6) { f.error = "הסיסמה צריכה לפחות 6 תווים"; render(false); return; }
+  if (f.level === "view_only" && f.platoon === null) { f.error = "בחר מחלקה, או כל הפלוגה"; render(false); return; }
+  const platoon = f.level === "view_only" ? f.platoon : null;
   let res;
-  if (!u) res = await soldierCall("/api/users", { name, phone, level: f.level, password: f.password }, scr);
+  if (!u) res = await soldierCall("/api/users", { name, phone, level: f.level, password: f.password, platoon_id: platoon }, scr);
   else res = await soldierCall("/api/users/" + u.id, {
     name: name !== u.name ? name : null,
     phone: phone !== (u.phone || "") ? phone : null,
     level: !u.me && f.level !== u.level ? f.level : null,
     password: f.password || null,
+    platoon_id: platoon !== null && (f.level !== u.level || platoon !== (u.platoon_id || 0)) ? platoon : null,
   }, scr);
   if (!res) return;
   f.password = "";

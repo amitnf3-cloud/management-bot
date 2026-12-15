@@ -23,7 +23,8 @@ CREATE TABLE soldiers (
     personal_number TEXT UNIQUE,
     platoon_id      INTEGER NOT NULL REFERENCES platoons(id),
     is_active       INTEGER NOT NULL DEFAULT 1,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW()
+    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    phone           TEXT            -- לשליחת סיכום ההחתמה בוואטסאפ (נוסף 2026-12-15)
 );
 
 -- ------------------------------------------------
@@ -132,6 +133,7 @@ CREATE TABLE bot_users (
     access_level    TEXT NOT NULL CHECK (access_level IN ('full', 'mefaleg', 'view_only')),
     phone           TEXT,           -- כניסה לאפליקציה: טלפון וסיסמה (נוסף 2026-12-08)
     password_hash   TEXT,           -- רק גיבוב, אף פעם לא הסיסמה עצמה
+    platoon_id      INTEGER REFERENCES platoons(id),  -- צפייה בלבד: רואה רק את המחלקה הזו. ריק = כל הפלוגה (נוסף 2026-12-15)
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX idx_bot_users_phone ON bot_users(phone) WHERE phone IS NOT NULL;

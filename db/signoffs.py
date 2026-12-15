@@ -34,17 +34,24 @@ def _last4(personal_number: Optional[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # תמונת מצב לטלפון: כל מה שצריך כדי לעבוד בלי קליטה
 # ---------------------------------------------------------------------------
-def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = False) -> dict:
-    """include_stock: מלאי וחוסרים לדוחות, רק למי שרואה אותם גם בבוט."""
+def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = False,
+                 only_platoon: Optional[int] = None) -> dict:
+    """include_stock: מלאי וחוסרים לדוחות, רק למי שרואה אותם גם בבוט.
+    only_platoon: משתמש שמוגבל למחלקה אחת מקבל רק את המחלקה הזו, את החיילים שלה ואת הציוד שלהם.
+    שאר המחלקות לא נשלחות לטלפון בכלל, כך שגם מי שפותח את הנתונים בעצמו לא יראה אותן."""
     conn = get_conn()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT id, name FROM platoons ORDER BY id")
+        if only_platoon is not None:
+            cur.execute("SELECT id, name FROM platoons WHERE id = %s", (only_platoon,))
+        else:
+            cur.execute("SELECT id, name FROM platoons ORDER BY id")
         platoons = [dict(r) for r in cur.fetchall()]
 
         cur.execute(
-            "SELECT id, full_name, platoon_id, personal_number, notes FROM soldiers "
-            "WHERE is_active = 1 ORDER BY full_name"
+            "SELECT id, full_name, platoon_id, personal_number, notes, phone FROM soldiers "
+            "WHERE is_active = 1 AND (%s::int IS NULL OR platoon_id = %s::int) ORDER BY full_name",
+            (only_platoon, only_platoon),
         )
         soldiers = []
         for r in cur.fetchall():
@@ -53,6 +60,8 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                 s["last4"] = _last4(r["personal_number"])
             if include_stock and r["notes"]:
                 s["notes"] = r["notes"]
+            if include_stock and r["phone"]:
+                s["phone"] = r["phone"]
             soldiers.append(s)
 
         cur.execute(
@@ -91,8 +100,11 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                FROM current_holdings ch JOIN soldiers s ON s.id = ch.soldier_id
                WHERE s.is_active = 1 AND ch.quantity > 0"""
         )
+        visible = {s["id"] for s in soldiers}
         holdings = {}
         for r in cur.fetchall():
+            if r["soldier_id"] not in visible:
+                continue
             holdings.setdefault(str(r["soldier_id"]), {})[str(r["equipment_type_id"])] = r["quantity"]
 
         cur.execute(
@@ -101,13 +113,14 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                GROUP BY soldier_id ORDER BY MAX(created_at) DESC LIMIT 6""",
             (str(telegram_id),),
         )
-        recent_soldiers = [r["soldier_id"] for r in cur.fetchall()]
+        recent_soldiers = [r["soldier_id"] for r in cur.fetchall() if r["soldier_id"] in visible]
 
         cur.execute(
             """SELECT sg.soldier_id, MAX(sg.created_at) AS last_at
                FROM signoffs sg WHERE sg.voided_at IS NULL GROUP BY sg.soldier_id"""
         )
-        last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() + "Z" for r in cur.fetchall()}
+        last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() + "Z" for r in cur.fetchall()
+                        if r["soldier_id"] in visible}
 
         shortages = []
         if include_stock:
@@ -117,7 +130,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                    WHERE s.is_active = 1 GROUP BY sh.soldier_id, sh.equipment_type_id"""
             )
             shortages = [{"soldier_id": r["soldier_id"], "item_id": r["equipment_type_id"], "qty": int(r["qty"])}
-                         for r in cur.fetchall()]
+                         for r in cur.fetchall() if r["soldier_id"] in visible]
 
         return {
             "server_time": datetime.utcnow().isoformat() + "Z",
