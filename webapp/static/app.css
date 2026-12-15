@@ -231,6 +231,8 @@ p { margin: 0; }
 .done-icon { width: 84px; height: 84px; border-radius: 50%; background: #FFFFFF; color: var(--go); display: flex; align-items: center; justify-content: center; }
 .done-void .done-icon { color: #5A6260; }
 .done-sub { font-size: 16px; color: #D9EFE2; }
+.btn-wa { text-decoration: none; border: 2px solid var(--go); color: var(--go); }
+.desk-wa { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .btn-danger { background: var(--surface); border: 2px solid var(--danger); color: var(--danger); }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .big-link { text-align: start; background: var(--surface); border: 1px solid var(--line-2); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 4px; min-height: 84px; cursor: pointer; font-size: 16px; }

@@ -1,11 +1,12 @@
 """
-ניהול חיילים מהאפליקציה: הוספה, עריכת שם ומספר אישי, העברת מחלקה, והסרה.
+ניהול חיילים מהאפליקציה: הוספה, עריכת שם, מספר אישי וטלפון, העברת מחלקה, והסרה.
 אותה התנהגות כמו בבוט: הסרה מחזירה קודם את כל הציוד של החייל למחסן (נרשם בהיסטוריה)
 ורק אז מסמנת אותו כלא פעיל. שום דבר לא נמחק.
 """
 from typing import Optional
 
 from db.operations import get_conn
+from db.app_users import normalize_phone
 from db.signoffs import SignoffError
 
 MAX_NAME = 80
@@ -30,6 +31,18 @@ def _clean_pn(pn: Optional[str]) -> Optional[str]:
     if len(digits) < 4 or len(digits) > 12:
         raise SignoffError("מספר אישי לא תקין")
     return digits
+
+
+def _clean_phone(phone: Optional[str]) -> Optional[str]:
+    """None = בלי שינוי. ריק = מחיקת הטלפון (מוחזר ""). אחרת מספר ישראלי אחיד."""
+    if phone is None:
+        return None
+    if not "".join(ch for ch in phone if ch.isdigit()):
+        return ""
+    norm = normalize_phone(phone)
+    if not norm:
+        raise SignoffError("מספר טלפון לא תקין")
+    return norm
 
 
 def _check_platoon(cur, platoon_id: int) -> None:
@@ -68,9 +81,10 @@ def _claim_pn(cur, pn: Optional[str], soldier_id: Optional[int] = None) -> None:
         cur.execute("UPDATE soldiers SET personal_number = NULL WHERE id = %s", (r["id"],))
 
 
-def add(name: str, platoon_id: int, personal_number: Optional[str]) -> dict:
+def add(name: str, platoon_id: int, personal_number: Optional[str], phone: Optional[str] = None) -> dict:
     name = _clean_name(name)
     pn = _clean_pn(personal_number)
+    phone = _clean_phone(phone) or None
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -78,8 +92,8 @@ def add(name: str, platoon_id: int, personal_number: Optional[str]) -> dict:
         _check_duplicate(cur, name, platoon_id)
         _claim_pn(cur, pn)
         cur.execute(
-            "INSERT INTO soldiers (full_name, platoon_id, personal_number) VALUES (%s, %s, %s) RETURNING id",
-            (name, platoon_id, pn),
+            "INSERT INTO soldiers (full_name, platoon_id, personal_number, phone) VALUES (%s, %s, %s, %s) RETURNING id",
+            (name, platoon_id, pn, phone),
         )
         new_id = cur.fetchone()["id"]
         conn.commit()
@@ -91,7 +105,8 @@ def add(name: str, platoon_id: int, personal_number: Optional[str]) -> dict:
         conn.close()
 
 
-def update(soldier_id: int, name: Optional[str], platoon_id: Optional[int], personal_number: Optional[str]) -> dict:
+def update(soldier_id: int, name: Optional[str], platoon_id: Optional[int], personal_number: Optional[str],
+           phone: Optional[str] = None) -> dict:
     """שדה שלא נשלח (None) לא משתנה. ציוד ומחזיקים נשארים עם החייל גם כשהוא עובר מחלקה."""
     conn = get_conn()
     try:
@@ -107,6 +122,9 @@ def update(soldier_id: int, name: Optional[str], platoon_id: Optional[int], pers
         if pn:
             _claim_pn(cur, pn, soldier_id)
             cur.execute("UPDATE soldiers SET personal_number = %s WHERE id = %s", (pn, soldier_id))
+        phone = _clean_phone(phone)
+        if phone is not None:
+            cur.execute("UPDATE soldiers SET phone = %s WHERE id = %s", (phone or None, soldier_id))
         conn.commit()
         return {"id": soldier_id}
     except Exception:

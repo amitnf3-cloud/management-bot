@@ -98,12 +98,23 @@ def _can_manage_users(user: dict) -> bool:
     return user["access_level"] == "full"
 
 
+def _only_platoon(user: dict) -> Optional[int]:
+    """משתמש צפייה ששויך למחלקה רואה רק אותה. כל השאר (וצפייה בלי מחלקה) רואים את כל הפלוגה."""
+    if user["access_level"] == "view_only":
+        return user.get("platoon_id")
+    return None
+
+
 def _public_user(user: dict) -> dict:
     level = user["access_level"]
+    label = LEVEL_LABELS.get(level, level)
+    if _only_platoon(user) is not None and user.get("platoon_name"):
+        label += ", " + user["platoon_name"]
     return {
         "name": user.get("display_name") or "משתמש",
         "level": level,
-        "level_label": LEVEL_LABELS.get(level, level),
+        "level_label": label,
+        "platoon_id": _only_platoon(user),
         "can_edit": level in ("full", "mefaleg"),
         "can_sign_soldiers": _can_sign_soldiers({"access_level": level}),
         "can_manage_users": _can_manage_users({"access_level": level}),
@@ -260,7 +271,7 @@ def logout(request: Request, response: Response):
 def snapshot(request: Request):
     user = _require_user(request)
     data = signoffs.get_snapshot(user["telegram_id"], include_last4=_can_sign_soldiers(user),
-                                 include_stock=_can_edit(user))
+                                 include_stock=_can_edit(user), only_platoon=_only_platoon(user))
     if _can_edit(user):
         data["battalion"] = battalion.get_battalion_snapshot(user["telegram_id"])
     data["my_soldier_ops"] = soldier_ops.get_my_ops(user["telegram_id"]) if _can_sign_soldiers(user) else []
@@ -331,6 +342,8 @@ class SoldierIn(BaseModel):
     name: Optional[str] = Field(default=None, max_length=80)
     platoon_id: Optional[int] = None
     personal_number: Optional[str] = Field(default=None, max_length=20)
+    # None = בלי שינוי, ריק = מחיקה
+    phone: Optional[str] = Field(default=None, max_length=20)
 
 
 def _admin(request: Request) -> dict:
@@ -353,13 +366,13 @@ def soldier_add(body: SoldierIn, request: Request):
     _admin(request)
     if not body.name or not body.platoon_id:
         return JSONResponse({"error": "חסר שם או מחלקה"}, status_code=422)
-    return _admin_call(soldiers_admin.add, body.name, body.platoon_id, body.personal_number)
+    return _admin_call(soldiers_admin.add, body.name, body.platoon_id, body.personal_number, body.phone)
 
 
 @app.post("/api/soldiers/{soldier_id}")
 def soldier_update(soldier_id: int, body: SoldierIn, request: Request):
     _admin(request)
-    return _admin_call(soldiers_admin.update, soldier_id, body.name, body.platoon_id, body.personal_number)
+    return _admin_call(soldiers_admin.update, soldier_id, body.name, body.platoon_id, body.personal_number, body.phone)
 
 
 class NotesIn(BaseModel):
@@ -383,6 +396,8 @@ class UserIn(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=20)
     level: Optional[Literal["full", "mefaleg", "view_only"]] = None
     password: Optional[str] = Field(default=None, max_length=128)
+    # רק לצפייה בלבד: מספר מחלקה, או 0 לכל הפלוגה. ריק בעדכון = בלי שינוי.
+    platoon_id: Optional[int] = Field(default=None, ge=0)
 
 
 def _users_admin(request: Request) -> dict:
@@ -402,13 +417,14 @@ def users_list(request: Request):
 @app.post("/api/users")
 def user_add(body: UserIn, request: Request):
     _users_admin(request)
-    return _admin_call(app_users.add_user, body.name, body.phone, body.level, body.password)
+    return _admin_call(app_users.add_user, body.name, body.phone, body.level, body.password, body.platoon_id)
 
 
 @app.post("/api/users/{user_id}")
 def user_update(user_id: int, body: UserIn, request: Request):
     user = _users_admin(request)
-    return _admin_call(app_users.update_user, user_id, user["telegram_id"], body.name, body.phone, body.level, body.password)
+    return _admin_call(app_users.update_user, user_id, user["telegram_id"], body.name, body.phone, body.level,
+                       body.password, body.platoon_id)
 
 
 @app.post("/api/users/{user_id}/remove")
