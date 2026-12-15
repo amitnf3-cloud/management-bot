@@ -2,14 +2,14 @@
    בקשות נתונים (/api) לא נשמרות כאן: התור שלהן מנוהל באפליקציה עצמה. */
 "use strict";
 
-const CACHE = "signoff-v11";
+const CACHE = "signoff-v12";
 const SHELL = [
   "/",
-  "/app.css?v=11",
-  "/desk.js?v=11",
+  "/app.css?v=12",
+  "/desk.js?v=12",
   "/fonts/heebo-hebrew.woff2",
   "/fonts/heebo-latin.woff2",
-  "/app.js?v=11",
+  "/app.js?v=12",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",

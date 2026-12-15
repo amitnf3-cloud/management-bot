@@ -9,7 +9,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from db.catalog import KITS, QTY_ITEMS
+from db.catalog import ITEM_ALIASES, KITS, QTY_ITEMS
 from db.operations import get_conn
 
 MAX_ITEMS = 60
@@ -78,7 +78,11 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
 
         kits = []
         for kit_id, kit in KITS.items():
-            kit_items = [{"id": by_name[_norm_name(n)], "qty": q} for n, q in kit["items"] if _norm_name(n) in by_name]
+            kit_items = []
+            for n, q in kit["items"]:
+                found = next((by_name[_norm_name(a)] for a in [n] + ITEM_ALIASES.get(n, []) if _norm_name(a) in by_name), None)
+                if found is not None:
+                    kit_items.append({"id": found, "qty": q})
             if kit_items:
                 kits.append({"id": kit_id, "label": kit["short_label"], "items": kit_items})
 
