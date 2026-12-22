@@ -116,8 +116,10 @@ def record(client_op_id: str, kind: str, soldier_id: int, items, tg: str, name: 
         cur.execute("SELECT 1 FROM soldier_ops WHERE client_op_id = %s", (client_op_id,))
         if cur.fetchone():
             return {"status": "duplicate"}
-        cur.execute("SELECT id FROM soldiers WHERE id = %s AND is_active = 1", (soldier_id,))
-        if not cur.fetchone():
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (soldier_id,))
+        srow = cur.fetchone()
+        # לחייל שהוסר אפשר רק לסגור חוסר שנשאר פתוח: הציוד שלו כבר זוכה בהסרה.
+        if not srow or (srow["is_active"] != 1 and kind != "found"):
             raise SignoffError("החייל לא נמצא (אולי הוסר מהמערכת)")
         cur.execute(
             """INSERT INTO soldier_ops (client_op_id, kind, soldier_id, performed_by_tg_id, performed_by_name, client_time)
@@ -157,6 +159,13 @@ def void(target_client_op_id: str, void_client_op_id: str, tg: str, name: str) -
         if op["voided_at"] is not None:
             conn.rollback()
             return {"status": "duplicate"}
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (op["soldier_id"],))
+        srow = cur.fetchone()
+        if (not srow or srow["is_active"] != 1) and op["kind"] != "found":
+            # ביטול זיכוי או חוסר היה מחזיר ציוד לחייל שכבר לא מופיע באפליקציה, והציוד היה נתקע אצלו.
+            if op["kind"] == "shortage":
+                raise SignoffError("אי אפשר לבטל: החייל הוסר מהמערכת. אם הפריט נמצא, סגור את החוסר מדוח החוסרים")
+            raise SignoffError("אי אפשר לבטל: החייל הוסר מהמערכת והציוד שלו כבר זוכה")
         cur.execute(
             "SELECT equipment_type_id, quantity FROM transactions WHERE soldier_op_id = %s AND notes NOT LIKE 'ביטול%%'",
             (op["id"],),
@@ -187,8 +196,10 @@ def void(target_client_op_id: str, void_client_op_id: str, tg: str, name: str) -
 
 def my_ops(cur, telegram_id: str, limit: int = 15) -> list:
     cur.execute(
-        """SELECT so.id, so.client_op_id, so.kind, so.soldier_id, so.client_time, so.created_at, so.voided_at
-           FROM soldier_ops so WHERE so.performed_by_tg_id = %s ORDER BY so.created_at DESC LIMIT %s""",
+        """SELECT so.id, so.client_op_id, so.kind, so.soldier_id, so.client_time, so.created_at, so.voided_at,
+                  s.full_name AS soldier_name
+           FROM soldier_ops so LEFT JOIN soldiers s ON s.id = so.soldier_id
+           WHERE so.performed_by_tg_id = %s ORDER BY so.created_at DESC LIMIT %s""",
         (str(telegram_id), limit),
     )
     rows = cur.fetchall()
@@ -203,6 +214,8 @@ def my_ops(cur, telegram_id: str, limit: int = 15) -> list:
             lines.setdefault(t["soldier_op_id"], []).append({"id": t["equipment_type_id"], "qty": t["quantity"]})
     return [{
         "client_op_id": r["client_op_id"], "kind": r["kind"], "soldier_id": r["soldier_id"],
+        # השם נשלח גם כאן, כדי שפעולה על חייל שהוסר מהמערכת תוצג עם השם שלו ולא "חייל"
+        "soldier_name": r["soldier_name"],
         "items": lines.get(r["id"], []), "time": (r["client_time"] or r["created_at"]).isoformat() + "Z",
         "voided": r["voided_at"] is not None,
     } for r in rows]

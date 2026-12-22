@@ -54,6 +54,8 @@ function deskSoldiers(d) {
     if (d.onlyEmpty && holdingsOf(s.id).length) return false;
     if (!q) return true;
     if (digits.length >= 3 && s.last4 && s.last4.includes(digits)) return true;
+    // מספר אישי מלא: בטלפון שמורות רק 4 הספרות האחרונות, אז משווים אותן
+    if (digits.length > 4 && s.last4 && digits.slice(-4) === s.last4) return true;
     return s.name.includes(q);
   });
 }
@@ -331,7 +333,7 @@ function deskSignCol(d) {
     const item = itemById(id);
     if (item) lines.push(h("li", null, h("span", null, item.name), h("b", null, String(qty))));
   }
-  const ready = () => tot.units > 0 && (sig.strokes.length > 0 || /^\d{4}$/.test(sig.digits));
+  const ready = () => tot.units > 0 && (sigOk(sig.strokes) || /^\d{4}$/.test(sig.digits));
   const confirmBtn = h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: deskSubmit }, icon("check", 22), "אישור והחתמה");
   const update = () => { confirmBtn.disabled = !ready(); };
 
@@ -390,7 +392,7 @@ async function deskSubmit() {
   if (!s || !b || !sig) return;
   if (!b.items.size) { d.err = "הסל ריק."; render(false); return; }
   let method;
-  if (sig.strokes.length) method = "signature";
+  if (sigOk(sig.strokes)) method = "signature";
   else if (/^\d{4}$/.test(sig.digits)) {
     if (s.last4 && sig.digits !== s.last4) {
       d.err = "הספרות לא תואמות למספר האישי של " + s.name + ". נסה שוב או חתום בעכבר.";
@@ -401,7 +403,7 @@ async function deskSubmit() {
     }
     method = "digits";
   } else {
-    d.err = "צריך 4 ספרות של המספר האישי או חתימה.";
+    d.err = sig.strokes.length ? "החתימה קצרה מדי. חתום שוב, או הקלד 4 ספרות של המספר האישי." : "צריך 4 ספרות של המספר האישי או חתימה.";
     render(false);
     deskFocus("ddig");
     return;

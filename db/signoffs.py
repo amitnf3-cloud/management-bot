@@ -123,14 +123,30 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                         if r["soldier_id"] in visible}
 
         shortages = []
+        former_soldiers = []
         if include_stock:
             cur.execute(
-                """SELECT sh.soldier_id, sh.equipment_type_id, SUM(sh.quantity) AS qty
-                   FROM shortages sh JOIN soldiers s ON s.id = sh.soldier_id
-                   WHERE s.is_active = 1 GROUP BY sh.soldier_id, sh.equipment_type_id"""
+                """SELECT soldier_id, equipment_type_id, SUM(quantity) AS qty
+                   FROM shortages GROUP BY soldier_id, equipment_type_id HAVING SUM(quantity) > 0"""
             )
+            rows = cur.fetchall()
+            # חייל שהוסר מהמערכת כשהיה לו חוסר פתוח: החוסר עדיין נספר במחסן, לכן הוא נשלח
+            # עם החוסרים שלו, מסומן שהוסר, כדי שאפשר יהיה לראות אותו בדוח ולסגור את החוסר.
+            gone = sorted({r["soldier_id"] for r in rows if r["soldier_id"] not in visible})
+            if gone:
+                cur.execute(
+                    "SELECT id, full_name, platoon_id, notes FROM soldiers WHERE id = ANY(%s) AND is_active = 0 "
+                    "AND (%s::int IS NULL OR platoon_id = %s::int) ORDER BY full_name",
+                    (gone, only_platoon, only_platoon),
+                )
+                for r in cur.fetchall():
+                    s = {"id": r["id"], "name": r["full_name"], "platoon_id": r["platoon_id"], "removed": True}
+                    if r["notes"]:
+                        s["notes"] = r["notes"]
+                    former_soldiers.append(s)
+            shown = visible | {s["id"] for s in former_soldiers}
             shortages = [{"soldier_id": r["soldier_id"], "item_id": r["equipment_type_id"], "qty": int(r["qty"])}
-                         for r in cur.fetchall() if r["soldier_id"] in visible]
+                         for r in rows if r["soldier_id"] in shown]
 
         return {
             "server_time": datetime.utcnow().isoformat() + "Z",
@@ -143,6 +159,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
             "last_signoff": last_signoff,
             "my_signoffs": _my_signoffs(cur, telegram_id),
             "shortages": shortages,
+            "former_soldiers": former_soldiers,
             "has_stock": include_stock,
         }
     finally:
@@ -152,12 +169,13 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
 def _my_signoffs(cur, telegram_id: str, limit: int = 15) -> list:
     cur.execute(
         """SELECT sg.id, sg.client_op_id, sg.soldier_id, sg.method, sg.created_at, sg.client_time,
-                  sg.voided_at,
+                  sg.voided_at, s.full_name AS soldier_name,
                   COALESCE(SUM(t.quantity), 0) AS units, COUNT(t.id) AS kinds
            FROM signoffs sg
+           LEFT JOIN soldiers s ON s.id = sg.soldier_id
            LEFT JOIN transactions t ON t.signoff_id = sg.id AND t.action = 'issue'
            WHERE sg.performed_by_tg_id = %s
-           GROUP BY sg.id ORDER BY sg.created_at DESC LIMIT %s""",
+           GROUP BY sg.id, s.full_name ORDER BY sg.created_at DESC LIMIT %s""",
         (str(telegram_id), limit),
     )
     out = []
@@ -165,6 +183,7 @@ def _my_signoffs(cur, telegram_id: str, limit: int = 15) -> list:
         out.append({
             "client_op_id": r["client_op_id"],
             "soldier_id": r["soldier_id"],
+            "soldier_name": r["soldier_name"],
             "method": r["method"],
             "time": (r["client_time"] or r["created_at"]).isoformat() + "Z",
             "units": int(r["units"]),
@@ -299,6 +318,11 @@ def void_signoff(target_client_op_id: str, void_client_op_id: str,
         if sg["voided_at"] is not None:
             conn.rollback()
             return {"status": "duplicate"}
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (sg["soldier_id"],))
+        srow = cur.fetchone()
+        if not srow or srow["is_active"] != 1:
+            # בהסרה כל הציוד של החייל כבר זוכה למחסן, כך שאין מה לבטל.
+            raise SignoffError("אי אפשר לבטל: החייל הוסר מהמערכת והציוד שלו כבר זוכה")
 
         cur.execute(
             """SELECT equipment_type_id, SUM(quantity) AS qty FROM transactions
