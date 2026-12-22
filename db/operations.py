@@ -129,7 +129,7 @@ def get_shortage_report(platoon_id=None):
     conn = get_conn()
     try:
         cur = conn.cursor()
-        query = """SELECT s.full_name, p.name AS platoon, et.name AS item, sh.quantity
+        query = """SELECT s.full_name, s.is_active, p.name AS platoon, et.name AS item, sh.quantity
                    FROM shortages sh
                    JOIN soldiers s ON s.id = sh.soldier_id
                    JOIN platoons p ON p.id = s.platoon_id
@@ -180,7 +180,7 @@ def get_platoon_report(platoon_id):
     try:
         cur = conn.cursor()
         cur.execute(
-            """SELECT s.full_name, et.name AS item, ch.quantity
+            """SELECT s.id AS soldier_id, s.full_name, et.name AS item, ch.quantity
                FROM soldiers s
                JOIN current_holdings ch ON ch.soldier_id = s.id
                JOIN equipment_types et ON et.id = ch.equipment_type_id
@@ -565,13 +565,14 @@ def get_full_report_matrix(layer="personal"):
     for platoon in get_platoons():
         soldiers = get_soldiers_by_platoon(platoon["id"])
         rows = get_platoon_report(platoon["id"])
-        by_name = {}
+        # לפי מזהה החייל ולא לפי השם: שני חיילים עם אותו שם באותה מחלקה מקבלים כל אחד את השורה שלו.
+        by_soldier = {}
         for r in rows:
-            by_name.setdefault(r["full_name"], {})[r["item"]] = r["quantity"]
+            by_soldier.setdefault(r["soldier_id"], {})[r["item"]] = r["quantity"]
         platoons_data.append({
             "platoon_name": platoon["name"],
             "soldiers": [
-                {"full_name": s["full_name"], "items": by_name.get(s["full_name"], {})}
+                {"full_name": s["full_name"], "items": by_soldier.get(s["id"], {})}
                 for s in soldiers
             ],
         })

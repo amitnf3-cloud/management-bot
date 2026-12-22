@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.10.0";
+const APP_VERSION = "0.10.1";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -177,6 +177,9 @@ function toast(msg) {
 
 /* ---------- נתונים נגזרים ---------- */
 const soldierById = (id) => state.snap && state.snap.soldiers.find((s) => s.id === id);
+/* גם חייל שהוסר מהמערכת ונשאר לו חוסר פתוח (מסומן removed). רק לכרטיס, לדוח החוסרים ולסגירת חוסר:
+   אי אפשר להחתים אותו או לזכות אותו. */
+const anySoldierById = (id) => soldierById(id) || (state.snap && (state.snap.former_soldiers || []).find((s) => s.id === id));
 const itemById = (id) => state.snap && state.snap.items.find((i) => i.id === id);
 const platoonName = (id) => {
   const p = state.snap && state.snap.platoons.find((x) => x.id === id);
@@ -266,7 +269,7 @@ function recentActivity() {
   for (const s of (state.snap && state.snap.my_signoffs) || []) {
     if (seen.has(s.client_op_id)) continue;
     rows.push({
-      id: s.client_op_id, soldier_id: s.soldier_id, time: s.time, units: s.units, kinds: s.kinds,
+      id: s.client_op_id, soldier_id: s.soldier_id, soldier_name: s.soldier_name, time: s.time, units: s.units, kinds: s.kinds,
       status: "saved", voided: s.voided || isVoided(s.client_op_id), local: null,
     });
   }
@@ -281,7 +284,7 @@ function recentActivity() {
   for (const o of (state.snap && state.snap.my_soldier_ops) || []) {
     if (seen.has(o.client_op_id)) continue;
     rows.push({
-      id: o.client_op_id, soldier_id: o.soldier_id, time: o.time, kind: o.kind,
+      id: o.client_op_id, soldier_id: o.soldier_id, soldier_name: o.soldier_name, time: o.time, kind: o.kind,
       units: o.items.reduce((n, i) => n + i.qty, 0), kinds: o.items.length,
       status: "saved", voided: o.voided || isVoided(o.client_op_id), local: null,
     });
@@ -336,11 +339,23 @@ function render(scrollTop) {
   const fn = SCREENS[scr.name] || SCREENS.home;
   const root = $("view-main");
   document.body.classList.toggle("is-desk", scr.name === "desk");
-  const keepFocus = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.keep;
+  const active = document.activeElement;
+  const keepFocus = active && active.dataset && active.dataset.keep;
+  // מיקום הסמן לפני הבנייה מחדש, כדי שרענון ברקע לא יקפיץ אותו לסוף הטקסט באמצע הקלדה
+  let sel = null;
+  if (keepFocus) {
+    try { if (active.selectionStart !== null) sel = { start: active.selectionStart, end: active.selectionEnd, value: active.value }; } catch (e) { /* שדה בלי סמן */ }
+  }
   root.replaceChildren(fn(scr));
   if (keepFocus) {
     const el = root.querySelector('[data-keep="' + keepFocus + '"]');
-    if (el) { el.focus(); const v = el.value; el.value = ""; el.value = v; }
+    if (el) {
+      el.focus();
+      try {
+        if (sel && el.value === sel.value) el.setSelectionRange(sel.start, sel.end);
+        else { const v = el.value; el.value = ""; el.value = v; }
+      } catch (e) { /* שדה בלי סמן */ }
+    }
   }
   if (scr.name === "batsign") batFooter();
   if (scrollTop) window.scrollTo(0, 0);
@@ -401,9 +416,11 @@ function screenHome() {
             icon("down", 30),
             h("span", { class: "tile-text" }, h("span", { class: "tile-title" }, isWide() ? "עמדת החתמה" : "החתמה"),
               h("span", { class: "tile-sub" }, isWide() ? "חיפוש, סל ואישור במסך אחד, מהמקלדת" : "ציוד יוצא לחייל")))
-        : h("div", { class: "card soft" }, u.platoon_id && state.snap.platoons.length
-            ? "יש לך הרשאת צפייה ב" + platoonName(u.platoon_id) + ". אפשר לחפש חייל מהמחלקה ולראות על מה הוא חתום."
-            : "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
+        : h("div", { class: "card soft" }, u.can_edit
+            ? "אפשר לרשום ציוד מול הגדוד, לעדכן את המחסן ולנהל את רשימת החיילים, וגם לחפש חייל ולראות על מה הוא חתום. החתמה וזיכוי של חיילים רק בהרשאה מלאה."
+            : u.platoon_id && state.snap.platoons.length
+              ? "יש לך הרשאת צפייה ב" + platoonName(u.platoon_id) + ". אפשר לחפש חייל מהמחלקה ולראות על מה הוא חתום."
+              : "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
       h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
         icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
         icon("chev", 20, "chev")),
@@ -427,9 +444,19 @@ function screenHome() {
         h("span", { class: "muted" }, "גרסה " + APP_VERSION + " · נתונים מ־" + timeLabel(state.snap.server_time)))));
 }
 
+/* שם של חייל שכבר לא ברשימה (הוסר מהמערכת), מהפעולות האחרונות שלי שהשרת שלח */
+function historyName(soldierId) {
+  const all = ((state.snap && state.snap.my_soldier_ops) || []).concat((state.snap && state.snap.my_signoffs) || []);
+  const hit = all.find((x) => x.soldier_id === soldierId && x.soldier_name);
+  return hit ? hit.soldier_name : null;
+}
+
 function activityRow(r) {
-  const s = soldierById(r.soldier_id);
-  const name = s ? s.name : "חייל";
+  const active = soldierById(r.soldier_id);
+  const s = active || anySoldierById(r.soldier_id);
+  const name = s ? s.name : r.soldier_name || historyName(r.soldier_id) || "חייל";
+  // חייל שהוסר: כל הציוד שלו כבר זוכה בהסרה, אז אין מה לבטל. רק סגירת חוסר אפשר לבטל, והחוסר חוזר לדוח.
+  const canUndo = !r.voided && r.status !== "rejected" && (active || r.kind === "found");
   let sub, dot;
   if (r.voided) { sub = "בוטל"; dot = "dot-void"; }
   else if (r.status === "pending") { sub = "ממתין לשליחה"; dot = "dot-pending"; }
@@ -440,7 +467,7 @@ function activityRow(r) {
     h("span", { class: "row-main" },
       h("span", { class: "row-title" }, (r.kind ? SOP_LABEL[r.kind] + " · " : "החתמה ← ") + name),
       h("span", { class: "row-sub" }, r.kinds + " סוגים, " + r.units + " יח׳ · " + sub + " · " + timeLabel(r.time))),
-    !r.voided && r.status !== "rejected"
+    canUndo
       ? h("button", { type: "button", class: "btn-link", onclick: () => (r.kind ? confirmSoldierOpVoid(r.id, r.kind, name) : confirmVoid(r.id, name)) }, "ביטול")
       : null);
 }
@@ -455,6 +482,8 @@ function screenPick(scr) {
     if (scr.platoon && s.platoon_id !== scr.platoon) return false;
     if (!q) return true;
     if (digits.length >= 3 && s.last4 && s.last4.includes(digits)) return true;
+    // מספר אישי מלא: בטלפון שמורות רק 4 הספרות האחרונות, אז משווים אותן
+    if (digits.length > 4 && s.last4 && digits.slice(-4) === s.last4) return true;
     return s.name.includes(q);
   });
   const recentIds = new Set((state.snap.recent_soldiers || []).slice(0, 3));
@@ -564,8 +593,10 @@ function notesBox(s, st, opts) {
 
 /* ---------- מסך 3: כרטיס חייל ---------- */
 function screenSoldier(scr) {
-  const s = soldierById(scr.id);
+  // scr.former: אחרי שהחוסר האחרון נסגר החייל יוצא מהנתונים, והכרטיס נשאר פתוח עם ההודעה שאין חוסרים.
+  const s = anySoldierById(scr.id) || scr.former;
   if (!s) return h("div", { class: "screen" }, topbar("החייל לא נמצא"), h("p", { class: "pad muted" }, "ייתכן שהוסר מהמערכת."));
+  if (s.removed) { scr.former = s; return screenFormerSoldier(s); }
   const held = holdingsOf(s.id);
   const units = held.reduce((n, x) => n + x.qty, 0);
   const last = state.snap.last_signoff && state.snap.last_signoff[String(s.id)];
@@ -610,6 +641,33 @@ function screenSoldier(scr) {
           h("div", { class: "chips" }, sh.map((x) => h("span", { class: "ichip ichip-danger" }, x.name + (x.qty > 1 ? " " + x.qty : ""))))) : null;
       })(),
       notesBox(s, scr.notes || (scr.notes = {})),
+      canSign ? soldierRecentOps(s) : null));
+}
+
+/* כרטיס של חייל שהוסר מהמערכת ונשאר לו חוסר פתוח. הציוד שלו זוכה בהסרה, ונשאר רק לסגור את החוסרים. */
+function screenFormerSoldier(s) {
+  const sh = shortagesBySoldier().get(s.id) || [];
+  const canSign = state.user.can_sign_soldiers;
+  return h("div", { class: "screen" },
+    h("header", { class: "bar bar-dark soldier-head" },
+      h("div", { class: "bar-row" },
+        h("button", { type: "button", class: "icon-btn", "aria-label": "חזרה", onclick: back }, icon("back")),
+        h("span", { class: "grow" }),
+        netPill("dark")),
+      h("div", { class: "soldier-id" },
+        h("span", { class: "avatar avatar-lg", "aria-hidden": "true" }, initials(s.name)),
+        h("div", { class: "stack-xs" },
+          h("h1", { class: "soldier-name" }, s.name),
+          h("span", { class: "bar-sub" }, (platoonName(s.platoon_id) ? platoonName(s.platoon_id) + " · " : "") + "הוסר מהמערכת")))),
+    h("main", { class: "stack-sm pad" },
+      h("p", { class: "note note-warn" }, icon("warn", 18), h("span", null, sh.length
+        ? "החייל הוסר מהמערכת והציוד שהיה רשום עליו זוכה. החוסרים שלו נשארים פתוחים ונספרים במחסן עד שייסגרו."
+        : "החייל הוסר מהמערכת ואין לו יותר חוסרים פתוחים.")),
+      sh.length ? h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, "חוסרים פתוחים"),
+        h("div", { class: "chips" }, sh.map((x) => h("span", { class: "ichip ichip-danger" }, x.name + (x.qty > 1 ? " " + x.qty : "")))),
+        canSign ? h("button", { type: "button", class: "btn btn-ghost", onclick: () => startSoldierOp(s.id, "found") }, icon("check", 18), "נמצא? סגירת חוסר") : null) : null,
+      s.notes ? h("section", { class: "notes-box" }, h("h2", { class: "sec" }, "הערות"), h("p", { class: "notes-text" }, s.notes)) : null,
       canSign ? soldierRecentOps(s) : null));
 }
 
@@ -731,7 +789,7 @@ function screenSign(scr) {
   const confirmBtn = h("button", { type: "button", class: "btn btn-primary btn-xl", onclick: submitSignoff }, icon("check", 22), "אני מאשר וחותם");
 
   function updateReady() {
-    const ready = sig.mode === "signature" ? sig.strokes.length > 0 : /^\d{4}$/.test(sig.digits);
+    const ready = sig.mode === "signature" ? sigOk(sig.strokes) : /^\d{4}$/.test(sig.digits);
     confirmBtn.disabled = !ready;
   }
 
@@ -780,11 +838,22 @@ function screenSign(scr) {
   return view;
 }
 
+/* חתימה ולא נגיעה מקרית: אורך הקו הכולל, ביחידות של המשטח (הרוחב כולו הוא 1000).
+   150 יחידות הן בערך 15% מרוחב המשטח. נקודה אחת או שריטה קצרה לא נחשבות חתימה. */
+const SIG_MIN_INK = 150;
+function sigInk(strokes) {
+  let len = 0;
+  for (const st of strokes) for (let i = 1; i < st.length; i++) len += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]);
+  return len;
+}
+const sigOk = (strokes) => sigInk(strokes) >= SIG_MIN_INK;
+
 /* משטח חתימה: נקודות נשמרות ביחס לרוחב (0 עד 1000), כך שהחתימה קטנה ונראית אותו דבר בכל מסך */
 function signaturePad(sig, onChange) {
   const canvas = h("canvas", { class: "sig-canvas", "aria-label": "משטח חתימה, חתום באצבע", role: "img" });
   const hint = h("span", { class: "sig-hint" }, "חתום כאן באצבע");
-  const wrap = h("div", { class: "sig-wrap" }, canvas, hint);
+  const short = h("span", { class: "sig-short", role: "status", hidden: true }, "קצר מדי בשביל חתימה. חתום את השם שלך");
+  const wrap = h("div", { class: "sig-wrap" }, canvas, hint, short);
   let ctx = null, scale = 1, drawing = null;
 
   function size() {
@@ -812,6 +881,7 @@ function signaturePad(sig, onChange) {
       ctx.stroke();
     }
     hint.hidden = sig.strokes.length > 0;
+    short.hidden = !sig.strokes.length || !!drawing || sigOk(sig.strokes);
   }
   function point(e) {
     const r = canvas.getBoundingClientRect();
@@ -838,7 +908,13 @@ function signaturePad(sig, onChange) {
     ctx.stroke();
     e.preventDefault();
   });
-  const end = () => { drawing = null; };
+  // בסוף כל קו: בודקים שוב אם זו כבר חתימה (הכפתור נפתח) או שהיא עוד קצרה מדי (הודעה במשטח)
+  const end = () => {
+    if (!drawing) return;
+    drawing = null;
+    short.hidden = sigOk(sig.strokes);
+    onChange();
+  };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
   requestAnimationFrame(() => { size(); redraw(); });
@@ -884,7 +960,7 @@ async function submitSignoff() {
       render(false);
       return;
     }
-  } else if (!sig.strokes.length) return;
+  } else if (!sigOk(sig.strokes)) return;
 
   issueBusy = true;
   let op;
@@ -1299,13 +1375,15 @@ function screenWarehouse(scr) {
 
 function screenShortages() {
   const shorts = shortagesBySoldier();
+  // גם חיילים שהוסרו מהמערכת ונשאר להם חוסר פתוח, מסומנים "הוסר", בסוף המחלקה שלהם
+  const people = state.snap.soldiers.concat(state.snap.former_soldiers || []);
   const groups = state.snap.platoons.map((p) => ({
-    p, rows: state.snap.soldiers.filter((s) => s.platoon_id === p.id && shorts.has(s.id)).map((s) => ({ s, sh: shorts.get(s.id) })),
+    p, rows: people.filter((s) => s.platoon_id === p.id && shorts.has(s.id)).map((s) => ({ s, sh: shorts.get(s.id) })),
   })).filter((g) => g.rows.length);
   const total = (state.snap.shortages || []).reduce((n, x) => n + x.qty, 0);
 
   return h("div", { class: "screen" },
-    topbar("דוח חוסרים", total ? total + " פריטים חסרים" : null),
+    topbar("דוח חוסרים", total ? (total === 1 ? "פריט אחד חסר" : total + " פריטים חסרים") : null),
     h("main", { class: "stack pad" },
       groups.length ? groups.map((g) => h("section", { class: "stack-sm" },
         h("h2", { class: "sec" }, g.p.name),
@@ -1314,6 +1392,7 @@ function screenShortages() {
             h("span", { class: "row-main" },
               h("span", { class: "row-title" }, r.s.name),
               h("span", { class: "row-sub" }, r.sh.map((x) => x.name + (x.qty > 1 ? " " + x.qty : "")).join(", "))),
+            r.s.removed ? h("span", { class: "tag tag-warn" }, "הוסר") : null,
             icon("chev", 20, "chev"))))))) : h("p", { class: "card muted center" }, "אין חוסרים פתוחים."),
       h("p", { class: "note" }, icon("info", 18), h("span", null, "דיווח חוסר וסגירה שלו: מכרטיס החייל.")),
       offlineDataNote()));
@@ -1855,7 +1934,9 @@ async function soldierSave(scr, s) {
 
 async function soldierRemove(s, held) {
   const units = held.reduce((n, x) => n + x.qty, 0);
-  const msg = "להסיר את " + s.name + " מהמערכת?" + (units ? "\nהוא חתום על " + units + " יחידות. הן יחזרו למחסן (נרשם בהיסטוריה)." : "");
+  const missing = (state.snap.has_stock ? (shortagesBySoldier().get(s.id) || []) : []).reduce((n, x) => n + x.qty, 0);
+  const msg = "להסיר את " + s.name + " מהמערכת?" + (units ? "\nהוא חתום על " + units + " יחידות. הן יחזרו למחסן (נרשם בהיסטוריה)." : "")
+    + (missing ? "\nיש לו " + (missing === 1 ? "פריט אחד" : missing + " פריטים") + " בחוסר פתוח. החוסר יישאר בדוח החוסרים, מסומן \"הוסר\", עד שייסגר." : "");
   if (!window.confirm(msg)) return;
   const res = await soldierCall("/api/soldiers/" + s.id + "/remove", {}, current());
   if (!res) return;
@@ -2159,9 +2240,10 @@ function soldierRecentOps(s) {
 }
 
 function screenSoldierOp(scr) {
-  const s = soldierById(scr.id);
+  const s = anySoldierById(scr.id);
   const b = state.sop;
   if (!s || !b || b.soldierId !== s.id || !state.user.can_sign_soldiers) return screenHome();
+  if (s.removed && b.kind !== "found") return screenHome();  // לחייל שהוסר אפשר רק לסגור חוסר
   const kind = b.kind;
   const source = kind === "found" ? (shortagesBySoldier().get(s.id) || []) : holdingsOf(s.id);
   const first = s.name.split(" ")[0];
@@ -2241,7 +2323,7 @@ async function submitSoldierOp() {
   const b = state.sop;
   if (!b || b.busy || !b.qty.size) return;
   b.busy = true;
-  const s = soldierById(b.soldierId);
+  const s = anySoldierById(b.soldierId);
   const op = {
     client_op_id: newId(), type: "soldier_op", kind: b.kind, soldier_id: b.soldierId,
     items: Array.from(b.qty, ([id, qty]) => ({ id, qty })), client_time: new Date().toISOString(), status: "pending",
