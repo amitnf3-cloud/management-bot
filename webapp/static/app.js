@@ -849,6 +849,10 @@ function encodeSignature(strokes) {
   return strokes.map((st) => st.map(([x, y]) => x + "," + y).join(" ")).join(";");
 }
 
+/* נעילה בזמן ששומרים טופס החתמה, בטלפון ובעמדת המחשב: לחיצה כפולה או אנטר כפול
+   מגיעים לפני שהטופס הראשון נשמר, ובלי הנעילה נוצרים שני טפסים עם כפל ציוד. */
+let issueBusy = false;
+
 /* טופס החתמה לתור. משותף לטלפון ולעמדת המחשב. */
 function issueOp(soldierId, b, method, strokes, digits) {
   return {
@@ -866,6 +870,7 @@ function issueOp(soldierId, b, method, strokes, digits) {
 }
 
 async function submitSignoff() {
+  if (issueBusy) return; // לחיצה כפולה על האישור: טופס אחד בלבד
   const scr = current();
   const s = soldierById(scr.id);
   const b = state.basket;
@@ -881,11 +886,17 @@ async function submitSignoff() {
     }
   } else if (!sig.strokes.length) return;
 
-  const op = issueOp(s.id, b, sig.mode, sig.strokes, sig.digits);
-  await db.putOp(op);
-  state.ops.push(op);
-  state.basket = null;
-  state.sig = null;
+  issueBusy = true;
+  let op;
+  try {
+    op = issueOp(s.id, b, sig.mode, sig.strokes, sig.digits);
+    await db.putOp(op);
+    state.ops.push(op);
+    state.basket = null;
+    state.sig = null;
+  } finally {
+    issueBusy = false;
+  }
   if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
   // מסך הסיום מחליף את שלבי ההחתמה, כך שכפתור החזרה יוביל לכרטיס החייל ולא לחתימה.
   state.stack = [{ name: "home" }, { name: "soldier", id: s.id }, { name: "done", op: op.client_op_id }];
@@ -1554,7 +1565,7 @@ function screenBatSign() {
     adder = h("div", { class: "card stack-sm picker" },
       h("label", { class: "search search-sm" }, icon("search", 18),
         h("input", {
-          type: "search", "data-keep": "batitem", placeholder: isIssue ? "שם פריט (קיים או חדש)" : "חפש פריט שרשום אצלו", value: b.q, "aria-label": "פריט",
+          type: "search", "data-keep": "batitem", maxlength: "80", placeholder: isIssue ? "שם פריט (קיים או חדש)" : "חפש פריט שרשום אצלו", value: b.q, "aria-label": "פריט",
           oninput: (e) => { b.q = e.target.value; render(false); },
           onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (options.length === 1) batAddLine(options[0].item, null, options[0].max); else if (isIssue && q && !exact) batAddLine(null, q); } },
         })),

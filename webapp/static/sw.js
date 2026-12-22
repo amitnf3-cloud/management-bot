@@ -2,14 +2,14 @@
    בקשות נתונים (/api) לא נשמרות כאן: התור שלהן מנוהל באפליקציה עצמה. */
 "use strict";
 
-const CACHE = "signoff-v12";
+const CACHE = "signoff-v13";
 const SHELL = [
   "/",
-  "/app.css?v=12",
-  "/desk.js?v=12",
+  "/app.css?v=13",
+  "/desk.js?v=13",
   "/fonts/heebo-hebrew.woff2",
   "/fonts/heebo-latin.woff2",
-  "/app.js?v=12",
+  "/app.js?v=13",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",
@@ -37,13 +37,18 @@ self.addEventListener("fetch", (event) => {
   }
 
   // דף האפליקציה: קודם רשת (כדי לקבל עדכונים), ובלי רשת מהשמור.
+  // רק דף תקין נשמר. שגיאה מהשרת (למשל 502 בשניות שהוא עולה מחדש אחרי עדכון גרסה)
+  // לא מחליפה את הדף השמור, ובמקומה נפתח הדף השמור.
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
-          return res;
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put("/", copy));
+            return res;
+          }
+          return caches.match("/").then((cached) => cached || res);
         })
         .catch(() => caches.match("/"))
     );

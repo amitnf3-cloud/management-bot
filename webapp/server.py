@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from db import app_auth, app_users, battalion, signoffs, soldier_ops, soldiers_admin, stock
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
@@ -186,7 +186,30 @@ class Op(BaseModel):
 
 
 class OpsBody(BaseModel):
-    ops: List[Op] = Field(max_length=50)
+    # כל פעולה נבדקת בנפרד ב־run_ops. אם הבדיקה הייתה כאן, פעולה אחת לא תקינה הייתה מפילה
+    # את כל המשלוח, והתור בטלפון היה נתקע עליה לתמיד.
+    ops: List[dict] = Field(max_length=50)
+
+
+# שם השדה בהודעת הדחייה שמוצגת בטלפון
+_FIELD_IN = {
+    "item_name": "בשם הפריט", "holder_name": "בשם איש המפל״ג", "form_number": "במספר הטופס",
+    "signature": "בחתימה", "digits": "בספרות", "client_op_id": "במזהה הפעולה", "target_client_op_id": "במזהה הפעולה",
+}
+
+
+def _invalid_op_text(e: ValidationError) -> str:
+    """הסבר קצר בעברית לפעולה שלא עברה בדיקה."""
+    errs = e.errors()
+    err = errs[0] if errs else {}
+    field = next((p for p in reversed(err.get("loc", ())) if isinstance(p, str)), "")
+    if err.get("type") == "string_too_long" and field in _FIELD_IN:
+        return "יותר מ־{} תווים {}".format(err.get("ctx", {}).get("max_length"), _FIELD_IN[field])
+    if field == "qty":
+        return "כמות לא תקינה"
+    if err.get("type") == "too_long":
+        return "יותר מדי שורות בפעולה אחת"
+    return "הפעולה לא תקינה"
 
 
 @app.get("/api/health")
@@ -324,7 +347,15 @@ def run_ops(body: OpsBody, request: Request):
     if not _can_edit(user):
         raise HTTPException(status_code=403, detail="no_permission")
     results = []
-    for op in body.ops:
+    for raw in body.ops:
+        try:
+            op = Op.model_validate(raw)
+        except ValidationError as e:
+            # רק הפעולה הזו נדחית. הטלפון מסמן אותה כנדחתה ומציג את הסיבה, והפעולות שאחריה ממשיכות.
+            cid = raw.get("client_op_id")
+            if isinstance(cid, str):
+                results.append({"client_op_id": cid, "status": "rejected", "error": _invalid_op_text(e)})
+            continue
         try:
             res = _run_op(op, user)
         except signoffs.SignoffError as e:
