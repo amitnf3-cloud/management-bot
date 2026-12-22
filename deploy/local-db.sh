@@ -73,6 +73,14 @@ rds() {
     -U "$(env_get "$RDS_ENV" DB_USER)" -d "$(env_get "$RDS_ENV" DB_NAME)" "$@"
 }
 
+# Major version of the RDS server, asked through the app's own Python driver (no psql needed yet).
+rds_version() {
+  PGHOST="$(env_get "$RDS_ENV" DB_HOST)" PGPORT="$(env_get "$RDS_ENV" DB_PORT)" \
+  PGUSER="$(env_get "$RDS_ENV" DB_USER)" PGDATABASE="$(env_get "$RDS_ENV" DB_NAME)" \
+  PGPASSWORD="$(env_get "$RDS_ENV" DB_PASSWORD)" PGSSLMODE=require \
+    "$APP_DIR/.venv/bin/python" -c 'import psycopg2; print(psycopg2.connect("").server_version // 10000)'
+}
+
 # psql against the local database as the app user.
 loc() {
   local tool="$1"; shift
@@ -102,20 +110,35 @@ install() {
   fi
 
   echo "== PostgreSQL"
-  local ver=""
-  for v in 17 16 15; do
-    if sudo dnf install -y -q "postgresql${v}-server" >/dev/null 2>&1; then ver="$v"; break; fi
-  done
-  [[ -n "$ver" ]] || { echo "Could not install PostgreSQL from dnf" >&2; exit 1; }
-  echo "   PostgreSQL $ver installed"
-
-  local rds_major
-  rds_major="$(rds psql -tAc 'SHOW server_version_num' | cut -c1-2)"
+  local rds_major installed ver="" v
+  rds_major="$(rds_version)"
   echo "   RDS runs PostgreSQL $rds_major"
-  if (( ver < rds_major )); then
-    echo "!! Local PostgreSQL $ver is older than RDS $rds_major. Stop: the copy would fail." >&2
-    exit 1
+
+  # The local server must be the same version as RDS or newer, otherwise the copy fails.
+  installed="$(rpm -qa --qf '%{NAME}\n' 'postgresql*-server' | sed -n 's/^postgresql\([0-9]*\)-server$/\1/p' | head -n1)"
+  if [[ -n "$installed" ]] && (( installed < rds_major )); then
+    if sudo test -f /var/lib/pgsql/data/PG_VERSION; then
+      echo "!! PostgreSQL $installed is already set up here and is older than RDS. Stop." >&2
+      exit 1
+    fi
+    echo "   removing PostgreSQL $installed, it is older than RDS"
+    sudo dnf remove -y -q "postgresql${installed}*" >/dev/null
+    installed=""
   fi
+  ver="$installed"
+  if [[ -z "$ver" ]]; then
+    for v in 18 17 16 15; do
+      (( v >= rds_major )) || continue
+      # --releasever=latest: newer PostgreSQL versions are only in newer Amazon Linux repositories.
+      if sudo dnf install -y -q "postgresql${v}-server" >/dev/null 2>&1 ||
+         sudo dnf install -y -q --releasever=latest "postgresql${v}-server" >/dev/null; then
+        ver="$v"
+        break
+      fi
+    done
+  fi
+  [[ -n "$ver" ]] || { echo "!! Could not install PostgreSQL $rds_major or newer from dnf" >&2; exit 1; }
+  echo "   PostgreSQL $ver installed"
 
   local data=/var/lib/pgsql/data
   if ! sudo test -f "$data/PG_VERSION"; then
