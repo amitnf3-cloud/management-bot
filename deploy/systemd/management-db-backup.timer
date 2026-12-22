@@ -1,0 +1,10 @@
+# Runs management-db-backup.service once a day. Installed by deploy/local-db.sh install.
+[Unit]
+Description=Daily backup of the management database
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
