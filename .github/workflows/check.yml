@@ -19,7 +19,7 @@ jobs:
 
       - name: No secret or roster files in the repo
         run: |
-          bad=$(git ls-files | grep -Ei '(^|/)\.env$|\.pem$|\.key$|\.csv$|\.xlsx?$|\.db$' || true)
+          bad=$(git ls-files | grep -Ei '(^|/)\.env(\..*)?$|\.pem$|\.key$|\.csv$|\.xlsx?$|\.db$' || true)
           if [ -n "$bad" ]; then
             echo "These files must not be in the repo:"
             echo "$bad"
