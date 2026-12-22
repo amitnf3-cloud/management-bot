@@ -5,7 +5,8 @@
 #   local-db.sh install   install PostgreSQL here, local only, plus swap and daily backups. The app keeps using RDS.
 #   local-db.sh copy      stop the app, copy RDS into the local database, check every table, point the app at it, start the app
 #   local-db.sh undo      point the app back at RDS (changes made after "copy" stay only in the local database)
-#   local-db.sh backup    take one backup now (the daily timer runs this)
+#   local-db.sh backup    take one backup now (the daily timer runs this). With BACKUP_S3_BUCKET=<name> in .env
+#                         it also copies the backup to that S3 bucket, so it survives losing this server.
 #   local-db.sh status    show where the app points, database size and the last backups
 #
 # Nothing here deletes RDS. Delete it in the AWS console only after a few days on the local database.
@@ -330,6 +331,19 @@ backup() {
   chmod 600 "$file"
   find "$BACKUP_DIR" -name "$LOCAL_DB-*.dump" -mtime +"$KEEP_BACKUPS" -delete
   echo "Backup: $file ($(du -h "$file" | cut -f1))"
+
+  local bucket
+  bucket="$(env_get "$ENV_FILE" BACKUP_S3_BUCKET)"
+  if [[ -z "$bucket" ]]; then
+    echo "Not copied off the server: BACKUP_S3_BUCKET is not set in .env"
+    return
+  fi
+  if aws s3 cp --only-show-errors "$file" "s3://$bucket/db-backups/$(basename "$file")"; then
+    echo "Copied to s3://$bucket/db-backups/"
+  else
+    echo "!! The local backup is fine, but copying it to S3 failed" >&2
+    exit 1
+  fi
 }
 
 status() {
@@ -346,6 +360,14 @@ status() {
   free -h | sed -n '1,3p'
   echo "Last backups:"
   find "$BACKUP_DIR" -name "$LOCAL_DB-*.dump" -printf '  %TY-%Tm-%Td %k KB  %f\n' 2>/dev/null | sort | tail -n 5
+  local bucket
+  bucket="$(env_get "$ENV_FILE" BACKUP_S3_BUCKET)"
+  if [[ -n "$bucket" ]]; then
+    echo "Last backups in s3://$bucket:"
+    aws s3 ls "s3://$bucket/db-backups/" 2>&1 | tail -n 3 || true
+  else
+    echo "Backups are NOT copied off the server (BACKUP_S3_BUCKET not set)"
+  fi
   systemctl --no-pager list-timers management-db-backup.timer 2>/dev/null | sed -n '1,2p' || true
 }
 
