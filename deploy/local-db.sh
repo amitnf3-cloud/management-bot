@@ -8,6 +8,9 @@
 #   local-db.sh backup    take one backup now (the daily timer runs this). With BACKUP_S3_BUCKET=<name> in .env
 #                         it also copies the backup to that S3 bucket, so it survives losing this server.
 #   local-db.sh status    show where the app points, database size and the last backups
+#   local-db.sh excel-timer   turn on the Excel backup: every 20 minutes, when the data changed, the three
+#                             app reports are saved in ~/excel-backups and copied to S3 (deploy/excel_backup.py)
+#   local-db.sh excel     save the three Excel reports now, even if nothing changed
 #
 # Nothing here deletes RDS. Delete it in the AWS console only after a few days on the local database.
 
@@ -40,7 +43,9 @@ main() {
     undo) undo ;;
     backup) backup ;;
     status) status ;;
-    *) sed -n '2,11p' "${BASH_SOURCE[0]}"; exit 1 ;;
+    excel-timer) excel_timer ;;
+    excel) excel ;;
+    *) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 1 ;;
   esac
 }
 
@@ -194,6 +199,7 @@ EOF
   render "$APP_DIR/deploy/systemd/management-db-backup.timer" | sudo tee /etc/systemd/system/management-db-backup.timer >/dev/null
   sudo systemctl daemon-reload
   sudo systemctl enable --now management-db-backup.timer >/dev/null 2>&1
+  excel_timer
 
   echo
   echo "Done. Nothing changed for the app. Next: $0 copy"
@@ -346,6 +352,19 @@ backup() {
   fi
 }
 
+excel_timer() {
+  echo "== Excel backup every 20 minutes when the data changed, in $HOME/excel-backups"
+  render "$APP_DIR/deploy/systemd/management-excel-backup.service" | sudo tee /etc/systemd/system/management-excel-backup.service >/dev/null
+  render "$APP_DIR/deploy/systemd/management-excel-backup.timer" | sudo tee /etc/systemd/system/management-excel-backup.timer >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now management-excel-backup.timer >/dev/null 2>&1
+  excel
+}
+
+excel() {
+  "$APP_DIR/.venv/bin/python" "$APP_DIR/deploy/excel_backup.py" --force
+}
+
 status() {
   if points_at_local; then
     echo "The app uses: the local database (since $(cat "$STATE_DIR/localdb-since" 2>/dev/null || echo '?'))"
@@ -368,7 +387,9 @@ status() {
   else
     echo "Backups are NOT copied off the server (BACKUP_S3_BUCKET not set)"
   fi
-  systemctl --no-pager list-timers management-db-backup.timer 2>/dev/null | sed -n '1,2p' || true
+  echo "Last Excel backups:"
+  find "$HOME/excel-backups" -name '*.xlsx' -printf '  %TY-%Tm-%Td %TH:%TM  %f\n' 2>/dev/null | sort | tail -n 3
+  systemctl --no-pager list-timers management-db-backup.timer management-excel-backup.timer 2>/dev/null | sed -n '1,3p' || true
 }
 
 main "$@"

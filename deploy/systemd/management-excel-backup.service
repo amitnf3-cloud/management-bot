@@ -1,0 +1,11 @@
+# Excel copy of the three app reports, only when the data changed. Installed by deploy/local-db.sh excel-timer.
+[Unit]
+Description=Excel backup of the app reports
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@APP_DIR@
+ExecStart=@APP_DIR@/.venv/bin/python @APP_DIR@/deploy/excel_backup.py
+Nice=10

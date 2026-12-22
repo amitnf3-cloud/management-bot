@@ -36,7 +36,7 @@ GitHub main  -->  deploy timer on the server pulls, checks, restarts or rolls ba
 
 - **EC2** (Amazon Linux 2023, t3.micro) runs the bot as a systemd service with `Restart=always`, so it survives crashes and reboots.
 - **RDS PostgreSQL** stores all data. Only the EC2 security group can reach port 5432; the database is not public.
-  To cut the monthly cost, `deploy/local-db.sh` moves the data to PostgreSQL on the EC2 machine itself (listening only on 127.0.0.1), checks every table and sequence against RDS before switching, and keeps a daily backup for 14 days. RDS is left untouched until it is deleted by hand.
+  To cut the monthly cost, `deploy/local-db.sh` moves the data to PostgreSQL on the EC2 machine itself (listening only on 127.0.0.1), checks every table and sequence against RDS before switching, and keeps a daily backup for 14 days. `deploy/local-db.sh excel-timer` adds an Excel backup: every 20 minutes, when the data changed, `deploy/excel_backup.py` saves the three app reports in `~/excel-backups` (14 days) and copies them to S3 under `db-backups/excel/`. RDS is left untouched until it is deleted by hand.
 - **Systems Manager Session Manager** is used for server access, so no permanently open SSH is needed.
 - **Web app server** listens only on the machine itself. Caddy faces the internet and handles the HTTPS certificate.
 - Secrets live in a `.env` file on the server and are never committed.
@@ -156,6 +156,7 @@ deploy/
   server-setup.sh    One-time switch of the server to auto deploy, and status
   webapp-setup.sh    One-time install of the web app service and Caddy
   local-db.sh        Move the database from RDS to PostgreSQL on the server (saves the RDS cost), daily backups
+  excel_backup.py    Excel copy of the three app reports, every 20 minutes when the data changed
   config.sh          Branch, services to restart, health wait
   systemd/           Service and timer unit files
 scripts/
