@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.11.0";
+const APP_VERSION = "0.12.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -981,7 +981,7 @@ async function submitSignoff() {
   sync();
 }
 
-/* ---------- סיכום החתמה לחייל בוואטסאפ ----------
+/* ---------- סיכום לחייל בוואטסאפ, בסוף החתמה ובסוף זיכוי ----------
    פותח את הוואטסאפ של המחתים עם הודעה מוכנה למספר של החייל. ההודעה נשלחת רק כשלוחצים שלח
    בוואטסאפ עצמו. בלי שירות חיצוני ובלי עלות. */
 function waSummaryHref(op) {
@@ -989,13 +989,22 @@ function waSummaryHref(op) {
   if (!s || !s.phone) return null;
   const d = new Date(op.client_time || Date.now());
   const date = d.getDate() + "." + (d.getMonth() + 1) + "." + d.getFullYear();
-  const lines = op.items.map((it) => {
-    const item = itemById(it.id);
-    return "• " + (item ? item.name : "פריט") + (it.qty > 1 ? " × " + it.qty : "");
-  });
+  const line = (name, qty) => "• " + name + (qty > 1 ? " × " + qty : "");
+  const lines = op.items.map((it) => { const item = itemById(it.id); return line(item ? item.name : "פריט", it.qty); });
   const units = op.items.reduce((n, i) => n + i.qty, 0);
-  const text = ["שלום " + s.name.split(" ")[0] + ",", "זה הציוד שחתמת עליו היום (" + date + "):", ""]
-    .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
+  const hello = "שלום " + s.name.split(" ")[0] + ",";
+  if (op.type !== "soldier_op") {
+    return waLink(s.phone, [hello, "זה הציוד שחתמת עליו היום (" + date + "):", ""]
+      .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n"));
+  }
+  // זיכוי: מה החזיר היום, ומה עדיין רשום עליו אחריו (כולל חוסרים פתוחים)
+  const left = holdingsOf(s.id).map((x) => line(x.name, x.qty));
+  const missing = (shortagesBySoldier().get(s.id) || []).map((x) => line(x.name, x.qty));
+  const text = [hello, "זה הציוד שהחזרת היום (" + date + "):", ""].concat(lines, [""],
+    [units === 1 ? "פריט אחד זוכה, והוא כבר לא רשום עליך." : "סה״כ " + units + " פריטים זוכו, והם כבר לא רשומים עליך.", ""],
+    left.length ? ["עדיין חתום עליך:"].concat(left) : ["אין עליך יותר ציוד חתום."],
+    missing.length ? ["", "רשום עליך חוסר:"].concat(missing) : [],
+    ["", "שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
   return waLink(s.phone, text);
 }
 
@@ -1060,6 +1069,67 @@ function screenDone(scr) {
           type: "button", class: "big-link big-link-dark",
           onclick: () => { if (scr.next) resetTo("soldier", { id: scr.next.id }); else resetTo("pick", { mode: "issue", platoon: s ? s.platoon_id : 0 }); },
         }, h("b", null, "החייל הבא"), h("span", { class: "small" }, scr.next ? scr.next.name : "בחירה מהרשימה"))),
+      progress,
+      h("button", { type: "button", class: "btn-link center-block", onclick: () => resetTo("home") }, "חזרה לבית")));
+}
+
+/* ---------- סיום זיכוי ----------
+   כמו בסוף החתמה: סיכום לחייל בוואטסאפ, ביטול, והמעבר לבא בתור. */
+function screenReturnDone(scr) {
+  const op = state.ops.find((o) => o.client_op_id === scr.op);
+  if (!op) return screenHome();
+  const s = soldierById(op.soldier_id);
+  const name = s ? s.name : "החייל";
+  const first = name.split(" ")[0];
+  const units = op.items.reduce((n, i) => n + i.qty, 0);
+  const voided = isVoided(op.client_op_id);
+  const rejected = op.status === "rejected";
+
+  let status;
+  if (voided) status = h("span", { class: "pill pill-void" }, "הזיכוי בוטל");
+  else if (op.status === "pending") status = h("span", { class: "pill offline" }, navigator.onLine ? "שולח לשרת…" : "שמור בטלפון · יישלח כשתחזור קליטה");
+  else if (rejected) status = h("span", { class: "pill pill-error" }, "השרת דחה: " + (op.error || ""));
+  else status = h("span", { class: "pill online" }, icon("check", 14), "נשמר בשרת");
+
+  const left = s ? holdingsOf(s.id) : [];
+  // מי עוד חתום על ציוד במחלקה שלו
+  const others = s ? state.snap.soldiers.filter((x) => x.platoon_id === s.platoon_id && x.id !== s.id && holdingsOf(x.id).length) : [];
+  const next = others[0] || null;
+  const names = others.slice(0, 5).map((x) => x.name).join(", ") + (others.length > 5 ? " ועוד " + (others.length - 5) : "");
+  // מחליפים את מסך הסיום (והכרטיס שמתחתיו), כדי שחזרה תוביל לרשימה שממנה הגיעו
+  const replaceTop = (count, entry) => {
+    state.stack.splice(-count, count, entry);
+    try { history.replaceState({ depth: state.stack.length }, ""); } catch (e) { /* */ }
+    render(true);
+  };
+  const progress = s ? h("section", { class: "card stack-sm" },
+    h("h2", { class: "sec" }, "מצב הזיכוי ב" + platoonName(s.platoon_id)),
+    h("span", { class: "muted-dark" }, others.length === 1 ? "עוד חייל אחד חתום על ציוד: " + names + "."
+      : others.length ? "עוד " + others.length + " חיילים חתומים על ציוד: " + names + "."
+        : left.length ? "חוץ מ" + first + ", אף חייל לא חתום על ציוד." : "אף חייל כבר לא חתום על ציוד."),
+    others.length || left.length ? h("button", { type: "button", class: "btn-link", onclick: () => go("unreturned", { platoon: s.platoon_id }) }, "לרשימת טרם זיכו") : null) : null;
+
+  return h("div", { class: "screen" },
+    h("section", { class: "done-head" + (voided ? " done-void" : "") },
+      h("span", { class: "done-icon", "aria-hidden": "true" }, icon(voided ? "undo" : "check", 46)),
+      h("h1", null, (voided ? "בוטל הזיכוי של " : "נרשם זיכוי ל") + name),
+      h("span", { class: "done-sub" }, voided ? "הפריטים נרשמו שוב על " + first : op.items.length + " סוגי פריטים · " + units + " יחידות חזרו למחסן"),
+      status),
+    h("main", { class: "stack pad" },
+      voided || rejected ? null : waSummaryButton(op, "btn btn-ghost btn-xl btn-wa"),
+      voided || rejected ? null : h("button", { type: "button", class: "btn btn-danger btn-xl", onclick: () => confirmSoldierOpVoid(op.client_op_id, "return", name) },
+        icon("undo", 20), "בטל את הזיכוי הזה"),
+      h("div", { class: "two" },
+        s && left.length ? h("button", {
+          type: "button", class: "big-link",
+          onclick: () => { state.sop = { soldierId: s.id, kind: "return", qty: new Map(), busy: false, review: false }; replaceTop(1, { name: "soldierop", id: s.id, kind: "return" }); },
+        }, h("b", null, "עוד זיכוי ל" + first), h("span", { class: "muted small" }, "עדיין חתום על " + (left.length === 1 ? "סוג אחד" : left.length + " סוגים")))
+          : h("button", { type: "button", class: "big-link", onclick: back },
+            h("b", null, "לכרטיס של " + first), h("span", { class: "muted small" }, "אין עליו יותר ציוד חתום")),
+        h("button", {
+          type: "button", class: "big-link big-link-dark",
+          onclick: () => { if (next) replaceTop(2, { name: "soldier", id: next.id }); else resetTo("unreturned"); },
+        }, h("b", null, "החייל הבא"), h("span", { class: "small" }, next ? next.name : "מי עוד חתום על ציוד בפלוגה"))),
       progress,
       h("button", { type: "button", class: "btn-link center-block", onclick: () => resetTo("home") }, "חזרה לבית")));
 }
@@ -2450,6 +2520,15 @@ async function submitSoldierOp() {
   await db.putOp(op);
   state.ops.push(op);
   state.sop = null;
+  if (op.kind === "return" && s && !s.removed) {
+    // מסך סיום עם סיכום לחייל בוואטסאפ. מחליף את מסך הזיכוי, כך שחזרה תוביל לכרטיס החייל.
+    if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
+    state.stack[state.stack.length - 1] = { name: "retdone", op: op.client_op_id };
+    try { history.replaceState({ depth: state.stack.length }, ""); } catch (e) { /* */ }
+    render(true);
+    sync();
+    return;
+  }
   const units = op.items.reduce((n, i) => n + i.qty, 0);
   toast(SOP_LABEL[op.kind] + ": " + units + " יח׳ · " + (s ? s.name : "") + (navigator.onLine ? "" : " · יישלח כשתחזור קליטה"));
   if (navigator.vibrate) navigator.vibrate(20);
@@ -2482,7 +2561,7 @@ async function soldierOpVoid(clientOpId, local) {
 }
 
 const SCREENS = {
-  home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
+  home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone, retdone: screenReturnDone,
   reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages, unreturned: screenUnreturned,
   battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit, soldierop: screenSoldierOp,
   desk: screenDesk, users: screenUsers, useredit: screenUserEdit, password: screenPassword,
