@@ -251,6 +251,10 @@ p { margin: 0; }
 .rtile { text-align: start; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 14px; min-height: 120px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; color: var(--brand); }
 .rtile b { color: var(--ink); font-size: 17px; margin-top: auto; }
 .rtile-top { display: flex; justify-content: space-between; align-items: flex-start; width: 100%; }
+/* אריח אחרון בשורה לבד: לכל הרוחב */
+.rtile:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 96px; }
+.card-warn { border-color: #F5C98B; background: #FFF8EC; }
+.btn-done { color: var(--brand); border-color: var(--brand-soft); }
 .count { min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-weight: 800; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
 .count-warn { background: #FEF3C7; color: #7A4300; }
 .btn-sm { min-height: 40px; padding: 0 14px; font-size: 15px; text-decoration: none; }

@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.10.1";
+const APP_VERSION = "0.11.0";
 const SYNC_EVERY_MS = 15000;
 const SNAPSHOT_EVERY_MS = 120000;
 
@@ -422,7 +422,7 @@ function screenHome() {
               ? "יש לך הרשאת צפייה ב" + platoonName(u.platoon_id) + ". אפשר לחפש חייל מהמחלקה ולראות על מה הוא חתום."
               : "יש לך הרשאת צפייה. אפשר לחפש חייל ולראות על מה הוא חתום."),
       h("button", { type: "button", class: "tile-sm", onclick: () => go("reports") },
-        icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
+        icon("chart", 24), h("span", { class: "tile-text" }, h("b", null, "דוחות"), h("span", { class: "row-sub" }, "דוח מחלקה, טרם חתמו, טרם זיכו" + (state.snap.has_stock ? ", מחסן וחוסרים" : ""))),
         icon("chev", 20, "chev")),
       batData() ? h("button", { type: "button", class: "tile-sm", onclick: () => go("battalion") },
         icon("box", 24), h("span", { class: "tile-text" }, h("b", null, "מול הגדוד"), h("span", { class: "row-sub" }, "מה חתום מול הגדוד ואצל מי, חתמנו וזיכינו")),
@@ -996,8 +996,11 @@ function waSummaryHref(op) {
   const units = op.items.reduce((n, i) => n + i.qty, 0);
   const text = ["שלום " + s.name.split(" ")[0] + ",", "זה הציוד שחתמת עליו היום (" + date + "):", ""]
     .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
-  return "https://wa.me/972" + s.phone.slice(1) + "?text=" + encodeURIComponent(text);
+  return waLink(s.phone, text);
 }
+
+/* קישור שפותח וואטסאפ עם הודעה מוכנה. הטלפון שמור כ־05XXXXXXXX */
+const waLink = (phone, text) => "https://wa.me/972" + phone.slice(1) + "?text=" + encodeURIComponent(text);
 
 function waSummaryButton(op, cls) {
   const href = waSummaryHref(op);
@@ -1258,7 +1261,8 @@ function screenReports() {
         tile("people", "דוח מחלקה", "מי חתום על מה, לפי חייל", () => go("platoon", {})),
         tile("person", "טרם חתמו", "חיילים בלי אף פריט", () => go("platoon", { onlyEmpty: true }), notSigned, true),
         stock ? tile("box", "מצב מחסן", "במחסן, מוחתם, חסר", () => go("warehouse"), lowItems, true) : null,
-        stock ? tile("warn", "דוח חוסרים", "פריטים שדווחו חסרים", () => go("shortages"), shortCount, true) : null),
+        stock ? tile("warn", "דוח חוסרים", "פריטים שדווחו חסרים", () => go("shortages"), shortCount, true) : null,
+        tile("undo", "טרם זיכו", "מי עוד חתום על ציוד" + (stock ? ", עם תזכורת בוואטסאפ" : ""), () => go("unreturned"), stillHolding().length, false)),
       stock ? h("section", { class: "stack-sm" },
         h("h2", { class: "sec" }, "יצוא לאקסל"),
         h("ul", { class: "list" },
@@ -1396,6 +1400,120 @@ function screenShortages() {
             icon("chev", 20, "chev"))))))) : h("p", { class: "card muted center" }, "אין חוסרים פתוחים."),
       h("p", { class: "note" }, icon("info", 18), h("span", null, "דיווח חוסר וסגירה שלו: מכרטיס החייל.")),
       offlineDataNote()));
+}
+
+/* ===================== טרם זיכו =====================
+   מי עוד מחזיק ציוד, לפי מחלקה, עם תזכורת בוואטסאפ לכל חייל. התאריך האחרון לזיכוי ומי כבר קיבל
+   תזכורת נשמרים במכשיר בלבד: זה כלי עבודה של מי שמזכיר, ולא נתון של הפלוגה. */
+const RETURN_BY_KEY = "returnBy";
+const REMINDED_KEY = "returnReminded";
+const HEB_DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+
+function readLocal(key, fallback) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+}
+function writeLocal(key, value) {
+  try { value === null || value === undefined ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* מצב פרטי */ }
+}
+function todayYmd() {
+  const t = new Date();
+  return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+}
+/* "2026-12-24" -> "יום חמישי, 24.12" */
+function dayLabel(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return "יום " + HEB_DAYS[new Date(y, m - 1, d).getDay()] + ", " + d + "." + m;
+}
+
+/* חיילים שעדיין חתומים על ציוד (כולל פעולות שעוד לא נשלחו) */
+function stillHolding() {
+  return state.snap.soldiers.map((s) => ({ s, held: holdingsOf(s.id) })).filter((r) => r.held.length);
+}
+
+function waReturnHref(s, held, by) {
+  if (!s.phone) return null;
+  const lines = held.map((x) => "• " + x.name + (x.qty > 1 ? " × " + x.qty : ""));
+  const late = by && todayYmd() > by;
+  const ask = !by ? "נא להחזיר אותו לרס״פ בהקדם."
+    : late ? "התאריך האחרון לזיכוי היה " + dayLabel(by) + ". נא להחזיר אותו לרס״פ בהקדם."
+      : "נא להחזיר אותו לרס״פ עד " + dayLabel(by) + ".";
+  const text = ["שלום " + s.name.split(" ")[0] + ",", "לפי הרישום, עדיין חתום עליך ציוד של הפלוגה:", ""]
+    .concat(lines, ["", ask, "אם כבר החזרת או שמשהו ברשימה לא נכון, עדכן אותי."]).join("\n");
+  return waLink(s.phone, text);
+}
+
+function screenUnreturned(scr) {
+  if (scr.platoon === undefined) scr.platoon = 0;
+  const canRemind = !!state.snap.has_stock;  // טלפונים של חיילים נשלחים רק להרשאה מלאה ולמפל״ג
+  const by = readLocal(RETURN_BY_KEY, null);
+  const late = !!by && todayYmd() > by;
+  const all = stillHolding();
+  // סימון "קיבל תזכורת" נמחק כשהחייל כבר לא מחזיק ציוד, כדי שלא יופיע בגיוס הבא.
+  // רק אצל מי ששולח תזכורות: סמל שרואה מחלקה אחת לא ימחק סימונים של מחלקות אחרות באותו מכשיר.
+  const keep = {};
+  if (canRemind) {
+    const reminded = readLocal(REMINDED_KEY, {});
+    const holding = new Set(all.map((r) => String(r.s.id)));
+    for (const [id, day] of Object.entries(reminded)) if (holding.has(id)) keep[id] = day;
+    if (Object.keys(keep).length !== Object.keys(reminded).length) writeLocal(REMINDED_KEY, keep);
+  }
+
+  const rows = all.filter((r) => !scr.platoon || r.s.platoon_id === scr.platoon);
+  const groups = state.snap.platoons.map((p) => ({ p, rows: rows.filter((r) => r.s.platoon_id === p.id) })).filter((g) => g.rows.length);
+  const count = (pid) => all.filter((r) => r.s.platoon_id === pid).length;
+  const chips = state.snap.platoons.length > 1 ? h("div", { class: "chips chips-scroll", role: "group", "aria-label": "סינון לפי מחלקה" },
+    [{ id: 0, name: "הכל" }].concat(state.snap.platoons).map((p) => h("button", {
+      type: "button", class: "chip" + (scr.platoon === p.id ? " chip-on" : ""), "aria-pressed": scr.platoon === p.id ? "true" : "false",
+      onclick: () => { scr.platoon = p.id; render(false); },
+    }, (p.id ? shortPlatoon(p.name) : p.name) + " · " + (p.id ? count(p.id) : all.length)))) : null;
+
+  const dateBox = canRemind ? h("div", { class: "card stack-sm" + (late ? " card-warn" : "") },
+    h("div", { class: "row-between" },
+      h("label", { class: "label", for: "return-by" }, "תאריך אחרון לזיכוי"),
+      by ? h("button", { type: "button", class: "btn-link", onclick: () => { writeLocal(RETURN_BY_KEY, null); render(false); } }, "הסר תאריך") : null),
+    h("input", {
+      id: "return-by", type: "date", class: "field", value: by || "",
+      onchange: (e) => { writeLocal(RETURN_BY_KEY, e.target.value || null); render(false); },
+    }),
+    h("span", { class: late ? "warn-text" : "muted small" },
+      !by ? "לא חובה. אם תבחר תאריך, הוא ייכנס להודעת התזכורת."
+        : late ? "התאריך עבר, וכל מי שברשימה באיחור. ההודעה תבקש להחזיר בהקדם."
+          : "ההודעה תבקש להחזיר עד " + dayLabel(by) + ".")) : null;
+
+  return h("div", { class: "screen" },
+    topbar("טרם זיכו", !all.length ? null : all.length === 1 ? "חייל אחד עדיין חתום על ציוד" : all.length + " חיילים עדיין חתומים על ציוד", { below: chips }),
+    h("main", { class: "stack pad" },
+      dateBox,
+      groups.length ? groups.map((g) => h("section", { class: "stack-sm" },
+        h("h2", { class: "sec" }, g.p.name + " · " + g.rows.length),
+        h("ul", { class: "list" }, g.rows.map((r) => unreturnedRow(r, by, keep, canRemind)))))
+        : h("p", { class: "card muted center" }, all.length ? "כל החיילים במחלקה זיכו." : "אף חייל לא חתום על ציוד."),
+      canRemind ? h("p", { class: "note" }, icon("info", 18), h("span", null,
+        "\"תזכורת\" פותח את הוואטסאפ שלך עם הודעה מוכנה לחייל, עם רשימת הציוד שלו. ההודעה נשלחת רק כשלוחצים שלח בוואטסאפ.")) : null,
+      offlineDataNote()));
+}
+
+function unreturnedRow(r, by, reminded, canRemind) {
+  const units = r.held.reduce((n, x) => n + x.qty, 0);
+  const day = reminded[String(r.s.id)];
+  const href = canRemind ? waReturnHref(r.s, r.held, by) : null;
+  const mark = () => {
+    const all = readLocal(REMINDED_KEY, {});
+    all[String(r.s.id)] = todayYmd();
+    writeLocal(REMINDED_KEY, all);
+    // אחרי שהקישור נפתח, ולא בזמן הלחיצה, כדי לא להחליף את הקישור באמצע
+    setTimeout(() => render(false), 400);
+  };
+  return h("li", { class: "row" },
+    h("button", { type: "button", class: "row-main row-pick", onclick: () => go("soldier", { id: r.s.id }) },
+      h("span", { class: "row-title" }, r.s.name),
+      h("span", { class: "row-sub" }, (r.held.length === 1 ? "סוג אחד" : r.held.length + " סוגים") + " · " + units + " יח׳"
+        + (day ? " · תזכורת " + (day === todayYmd() ? "היום" : dayLabel(day).split(", ")[1]) : ""))),
+    href ? h("a", {
+      class: "btn btn-ghost btn-sm" + (day ? " btn-done" : ""), href, target: "_blank", rel: "noopener noreferrer",
+      "aria-label": "תזכורת בוואטסאפ ל" + r.s.name, onclick: mark,
+    }, icon(day ? "check" : "chat", 18), "תזכורת")
+      : canRemind ? h("span", { class: "muted small" }, "אין טלפון") : null);
 }
 
 /* ===================== מול הגדוד ===================== */
@@ -1784,6 +1902,7 @@ function openMenu() {
       nav("chart", "כל הדוחות", "reports"),
       nav(null, "דוח מחלקה", "platoon", {}, true),
       nav(null, "טרם חתמו", "platoon", { onlyEmpty: true }, true),
+      nav(null, "טרם זיכו", "unreturned", null, true),
       stock ? nav(null, "מצב מחסן", "warehouse", null, true) : null,
       stock ? nav(null, "דוח חוסרים", "shortages", null, true) : null,
       batData() || u.can_edit ? h("span", { class: "drawer-sec" }, "ניהול") : null,
@@ -2364,7 +2483,7 @@ async function soldierOpVoid(clientOpId, local) {
 
 const SCREENS = {
   home: screenHome, pick: screenPick, soldier: screenSoldier, issue: screenIssue, sign: screenSign, done: screenDone,
-  reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages,
+  reports: screenReports, platoon: screenPlatoon, warehouse: screenWarehouse, shortages: screenShortages, unreturned: screenUnreturned,
   battalion: screenBattalion, batsign: screenBatSign, soldiers: screenSoldiers, soldieredit: screenSoldierEdit, stockedit: screenStockEdit, soldierop: screenSoldierOp,
   desk: screenDesk, users: screenUsers, useredit: screenUserEdit, password: screenPassword,
 };
