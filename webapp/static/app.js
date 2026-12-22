@@ -2,9 +2,10 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.12.0";
+const APP_VERSION = "0.12.1";
 const SYNC_EVERY_MS = 15000;
-const SNAPSHOT_EVERY_MS = 120000;
+// כל המכשירים רואים פעולות של מכשירים אחרים תוך 20 שניות. הנתונים קטנים, והעומס על השרת זניח.
+const SNAPSHOT_EVERY_MS = 20000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -374,7 +375,7 @@ function netPill(variant) {
   return h("button", {
     type: "button", "data-net": variant || "dark",
     class: "pill " + (online && !pending ? "online" : "offline"),
-    onclick: () => { if (navigator.onLine) sync(true); else toast("אין קליטה. הפעולות שמורות בטלפון ויישלחו לבד."); },
+    onclick: () => { if (navigator.onLine) sync(true, true); else toast("אין קליטה. הפעולות שמורות בטלפון ויישלחו לבד."); },
   }, icon(online ? "wifi" : "wifiOff", 14), text);
 }
 
@@ -1179,7 +1180,8 @@ function wireOp(o) {
   return out;
 }
 
-async function sync(manual) {
+/* refresh: לטעון נתונים מהשרת בסוף גם אם לא נשלחה שום פעולה (לחיצה על הכפתור, חזרה לאפליקציה) */
+async function sync(manual, refresh) {
   if (state.syncing || !state.user) return;
   state.syncing = true;
   let sent = false;
@@ -1212,7 +1214,7 @@ async function sync(manual) {
   } finally {
     state.syncing = false;
   }
-  if (sent) await loadSnapshot();
+  if (sent || refresh) await loadSnapshot();
   else refreshCurrent();
 }
 
@@ -2682,7 +2684,7 @@ async function start() {
   window.addEventListener("offline", () => refreshCurrent());
   setInterval(() => { if (navigator.onLine && pendingCount()) sync(); }, SYNC_EVERY_MS);
   setInterval(() => { if (navigator.onLine && document.visibilityState === "visible" && !state.syncing && state.user) loadSnapshot(); }, SNAPSHOT_EVERY_MS);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && navigator.onLine && state.user) sync(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && navigator.onLine && state.user) sync(false, true); });
 
   const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   $("install-hint").hidden = !!standalone;
