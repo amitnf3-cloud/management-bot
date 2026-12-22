@@ -1,0 +1,10 @@
+# Runs management-excel-backup.service every 20 minutes. Installed by deploy/local-db.sh excel-timer.
+[Unit]
+Description=Excel backup of the app reports every 20 minutes
+
+[Timer]
+OnCalendar=*:00/20
+Persistent=true
+
+[Install]
+WantedBy=timers.target
