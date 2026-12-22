@@ -190,6 +190,9 @@ function deskBasketCol(d) {
         h("button", { type: "button", class: "step-btn step-sm", "aria-label": "הפחת " + item.name, onclick: () => setQty(id, qty - 1) }, icon("minus", 18)),
         h("input", {
           class: "qty-input", type: "number", min: "0", max: "999", inputmode: "numeric", value: String(qty), "data-keep": "dqty" + id, "aria-label": "כמות " + item.name,
+          // הכמות נכנסת לסל כבר בזמן ההקלדה. אחרת רענון ברקע בונה את התיבה מחדש עם המספר הקודם,
+          // והחייל רואה כמות אחת בזמן שנרשמת אחרת. תיבה ריקה נשארת כמו שהיא עד שיוצאים ממנה.
+          oninput: (e) => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v > 0 && v !== qty) setQty(id, v); },
           onchange: (e) => { const v = parseInt(e.target.value, 10); setQty(id, Number.isFinite(v) ? v : 0); },
           onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); deskFocus("ditem"); } },
         }),
@@ -347,7 +350,8 @@ function deskSignCol(d) {
     class: "pin-input", inputmode: "numeric", maxlength: "4", autocomplete: "off", dir: "ltr", "data-keep": "ddig",
     "aria-label": "4 ספרות אחרונות של המספר האישי", value: sig.digits,
     oninput: (e) => { sig.digits = e.target.value.replace(/\D/g, "").slice(0, 4); e.target.value = sig.digits; d.err = ""; errEl.hidden = true; paint(); update(); },
-    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); deskSubmit(); } else if (e.key === "Escape") { e.preventDefault(); deskFocus("ditem"); } },
+    // stopPropagation: אחרת קונטרול+אנטר כאן מגיע גם לקיצור הכללי בתחתית הקובץ, והטופס נשלח פעמיים
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); deskSubmit(); } else if (e.key === "Escape") { e.preventDefault(); deskFocus("ditem"); } },
   });
   const errEl = h("p", { class: "error", role: "alert", hidden: !d.err }, d.err);
 
@@ -378,6 +382,7 @@ function deskSignCol(d) {
 }
 
 async function deskSubmit() {
+  if (issueBusy) return; // הטופס הקודם עוד נשמר: אנטר כפול לא יוצר טופס שני
   const d = deskState();
   const s = soldierById(d.sel);
   const b = state.basket;
@@ -401,12 +406,17 @@ async function deskSubmit() {
     deskFocus("ddig");
     return;
   }
-  const op = issueOp(s.id, b, method, sig.strokes, sig.digits);
-  await db.putOp(op);
-  state.ops.push(op);
-  d.last = op.client_op_id;
-  d.sel = null; d.sig = null; d.err = ""; d.iq = ""; d.q = ""; d.hi = 0;
-  state.basket = null;
+  issueBusy = true;
+  try {
+    const op = issueOp(s.id, b, method, sig.strokes, sig.digits);
+    await db.putOp(op);
+    state.ops.push(op);
+    d.last = op.client_op_id;
+    d.sel = null; d.sig = null; d.err = ""; d.iq = ""; d.q = ""; d.hi = 0;
+    state.basket = null;
+  } finally {
+    issueBusy = false;
+  }
   render(false);
   deskFocus("dq");
   sync();
