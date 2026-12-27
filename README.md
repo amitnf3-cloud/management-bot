@@ -4,7 +4,7 @@ A system that tracks equipment signed out to soldiers in a paratroopers company 
 
 It has three parts:
 
-- A **Telegram bot** used every day for sign-out, return, shortages and reports.
+- A **Telegram bot**, read-only since December 2026: reports, Excel files, the app sign-in code and linking by phone. All sign-out, return, shortages, soldier management and battalion records happen in the app, so only one place writes to the database.
 - A **PostgreSQL database on AWS** that is the single source of truth, with a full history of every action.
 - A **sign-off web app** (in progress) that installs to the phone home screen, signs in with a one-time code from the bot and keeps working without network.
 
@@ -118,7 +118,7 @@ Battalion layer ("מול הגדוד"):
 Side menu and soldier management:
 
 - **Side menu** (☰ on every main screen): home, issue, all reports, battalion, soldier management, sign out.
-- **Soldier management** (`full` and `mefaleg`, like the bot): add a soldier, edit the name or personal number, move to another platoon (equipment stays on the soldier), and remove. Removing returns the soldier's equipment to the warehouse and records it in the history, the same as the bot. These actions need network. `db/soldiers_admin.py`, `/api/soldiers`.
+- **Soldier management** (`full` and `mefaleg`): add a soldier, edit the name or personal number, move to another platoon (equipment stays on the soldier), and remove. Removing returns the soldier's equipment to the warehouse and records it in the history. These actions need network. `scripts/check_stuck_holdings.py` lists equipment left on removed soldiers (`--fix` returns it to the warehouse). `db/soldiers_admin.py`, `/api/soldiers`.
 
 Manual stock updates (`full` and `mefaleg`): tap an item in the warehouse screen to add a donation ("קיבלנו עוד"), set the counted total, or add a new item. Every change is logged in `stock_adjustments` with who, when and a note (`db/stock.py`, `/api/stock`).
 
@@ -139,7 +139,7 @@ Server side: `webapp/server.py` (FastAPI) behind Caddy. One-time setup on the se
 
 ```
 bot/
-  main.py            Telegram bot: menus, conversations, buttons, login code
+  main.py            Telegram bot (read-only): reports, Excel, login code, phone linking
   access.py          Permission levels and user registration
 db/
   operations.py      All database functions (psycopg2)

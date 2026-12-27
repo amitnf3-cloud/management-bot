@@ -122,6 +122,15 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
         last_signoff = {str(r["soldier_id"]): r["last_at"].isoformat() + "Z" for r in cur.fetchall()
                         if r["soldier_id"] in visible}
 
+        # טפסים שאושרו בספרות שלא תואמות למספר האישי השמור: רק למי שמחתים חיילים.
+        digit_review = {}
+        if include_last4:
+            cur.execute(
+                """SELECT soldier_id, COUNT(*) AS n FROM signoffs
+                   WHERE needs_review AND voided_at IS NULL GROUP BY soldier_id"""
+            )
+            digit_review = {str(r["soldier_id"]): int(r["n"]) for r in cur.fetchall() if r["soldier_id"] in visible}
+
         shortages = []
         former_soldiers = []
         if include_stock:
@@ -157,6 +166,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
             "holdings": holdings,
             "recent_soldiers": recent_soldiers,
             "last_signoff": last_signoff,
+            "digit_review": digit_review,
             "my_signoffs": _my_signoffs(cur, telegram_id),
             "shortages": shortages,
             "former_soldiers": former_soldiers,
@@ -169,7 +179,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
 def _my_signoffs(cur, telegram_id: str, limit: int = 15) -> list:
     cur.execute(
         """SELECT sg.id, sg.client_op_id, sg.soldier_id, sg.method, sg.created_at, sg.client_time,
-                  sg.voided_at, s.full_name AS soldier_name,
+                  sg.voided_at, sg.needs_review, s.full_name AS soldier_name,
                   COALESCE(SUM(t.quantity), 0) AS units, COUNT(t.id) AS kinds
            FROM signoffs sg
            LEFT JOIN soldiers s ON s.id = sg.soldier_id
@@ -189,6 +199,7 @@ def _my_signoffs(cur, telegram_id: str, limit: int = 15) -> list:
             "units": int(r["units"]),
             "kinds": int(r["kinds"]),
             "voided": r["voided_at"] is not None,
+            "needs_review": bool(r["needs_review"]),
         })
     return out
 
@@ -237,7 +248,13 @@ def create_issue_signoff(client_op_id: str, soldier_id: int, items, method: str,
     conn = get_conn()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT id, personal_number FROM soldiers WHERE id = %s AND is_active = 1", (soldier_id,))
+        # טופס שכבר נשמר (התשובה אבדה והטלפון שלח שוב) הוא כפול, גם אם החייל הוסר מאז.
+        cur.execute("SELECT 1 FROM signoffs WHERE client_op_id = %s", (client_op_id,))
+        if cur.fetchone():
+            return {"status": "duplicate"}
+        # נעילה משותפת על שורת החייל עד סוף השמירה: הסרה של אותו חייל באותו רגע מחכה לטופס,
+        # ולא יכולה להסתיים באמצע כך שהציוד יירשם על חייל שכבר הוסר.
+        cur.execute("SELECT id, personal_number FROM soldiers WHERE id = %s AND is_active = 1 FOR SHARE", (soldier_id,))
         soldier = cur.fetchone()
         if not soldier:
             raise SignoffError("החייל לא נמצא (אולי הוסר מהמערכת)")
@@ -318,7 +335,7 @@ def void_signoff(target_client_op_id: str, void_client_op_id: str,
         if sg["voided_at"] is not None:
             conn.rollback()
             return {"status": "duplicate"}
-        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (sg["soldier_id"],))
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s FOR SHARE", (sg["soldier_id"],))
         srow = cur.fetchone()
         if not srow or srow["is_active"] != 1:
             # בהסרה כל הציוד של החייל כבר זוכה למחסן, כך שאין מה לבטל.

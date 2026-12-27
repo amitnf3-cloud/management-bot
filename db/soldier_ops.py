@@ -116,7 +116,8 @@ def record(client_op_id: str, kind: str, soldier_id: int, items, tg: str, name: 
         cur.execute("SELECT 1 FROM soldier_ops WHERE client_op_id = %s", (client_op_id,))
         if cur.fetchone():
             return {"status": "duplicate"}
-        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (soldier_id,))
+        # נעילה משותפת על שורת החייל, כמו בהחתמה: הסרה באותו רגע מחכה לסוף הפעולה.
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s FOR SHARE", (soldier_id,))
         srow = cur.fetchone()
         # לחייל שהוסר אפשר רק לסגור חוסר שנשאר פתוח: הציוד שלו כבר זוכה בהסרה.
         if not srow or (srow["is_active"] != 1 and kind != "found"):
@@ -159,7 +160,7 @@ def void(target_client_op_id: str, void_client_op_id: str, tg: str, name: str) -
         if op["voided_at"] is not None:
             conn.rollback()
             return {"status": "duplicate"}
-        cur.execute("SELECT is_active FROM soldiers WHERE id = %s", (op["soldier_id"],))
+        cur.execute("SELECT is_active FROM soldiers WHERE id = %s FOR SHARE", (op["soldier_id"],))
         srow = cur.fetchone()
         if (not srow or srow["is_active"] != 1) and op["kind"] != "found":
             # ביטול זיכוי או חוסר היה מחזיר ציוד לחייל שכבר לא מופיע באפליקציה, והציוד היה נתקע אצלו.

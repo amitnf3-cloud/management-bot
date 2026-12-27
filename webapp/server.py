@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from db import app_auth, app_users, battalion, signoffs, soldier_ops, soldiers_admin, stock
+from db.operations import get_conn
 from db.excel_export import build_battalion_inventory_report, build_full_report, build_shortage_report
 
 log = logging.getLogger("webapp")
@@ -214,7 +215,28 @@ def _invalid_op_text(e: ValidationError) -> str:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    """תקין רק כשגם המסד עונה. כך רואים מיד אם התקלה היא בשרת או במסד."""
+    try:
+        conn = get_conn()
+        try:
+            conn.cursor().execute("SELECT 1")
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("health: database unreachable")
+        return JSONResponse({"ok": False, "db": False}, status_code=503)
+    return {"ok": True, "db": True}
+
+
+def _has_nul(value) -> bool:
+    """תו אפס (בלתי נראה, למשל מהדבקה) שהמסד מסרב לשמור, בכל מקום בפעולה."""
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_nul(v) for v in value)
+    return False
 
 
 @app.post("/api/login")
@@ -348,6 +370,11 @@ def run_ops(body: OpsBody, request: Request):
         raise HTTPException(status_code=403, detail="no_permission")
     results = []
     for raw in body.ops:
+        if _has_nul(raw):
+            cid = raw.get("client_op_id")
+            if isinstance(cid, str):
+                results.append({"client_op_id": cid.replace("\x00", ""), "status": "rejected", "error": "תו לא חוקי בטקסט"})
+            continue
         try:
             op = Op.model_validate(raw)
         except ValidationError as e:
@@ -360,6 +387,11 @@ def run_ops(body: OpsBody, request: Request):
             res = _run_op(op, user)
         except signoffs.SignoffError as e:
             res = {"status": "rejected", "error": str(e)}
+        except ValueError:
+            # נתון שהמסד לא מקבל. ניסיון חוזר ייכשל בדיוק אותו דבר, ולכן נדחה ולא "נסה שוב",
+            # אחרת התור בטלפון נתקע עליו לתמיד.
+            log.exception("op %s rejected: bad value", op.client_op_id)
+            res = {"status": "rejected", "error": "הפעולה לא תקינה"}
         except Exception:
             log.exception("op %s failed", op.client_op_id)
             results.append({"client_op_id": op.client_op_id, "status": "retry"})
@@ -389,6 +421,10 @@ def _admin_call(fn, *args):
         return fn(*args)
     except signoffs.SignoffError as e:
         return JSONResponse({"error": str(e)}, status_code=422)
+    except ValueError:
+        # למשל תו אפס בשם: המסד מסרב, וזו לא תקלה זמנית
+        log.exception("admin call rejected: bad value")
+        return JSONResponse({"error": "יש בטקסט תו לא חוקי"}, status_code=422)
 
 
 @app.post("/api/soldiers")
