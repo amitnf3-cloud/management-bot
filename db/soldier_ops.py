@@ -47,22 +47,19 @@ def _give_to_soldier(cur, soldier_id, item_id, qty):
                     (soldier_id, item_id, qty))
 
 
-def _shortage_qty(cur, soldier_id, item_id) -> int:
-    cur.execute("SELECT COALESCE(SUM(quantity), 0) AS q FROM shortages WHERE soldier_id = %s AND equipment_type_id = %s",
-                (soldier_id, item_id))
-    return int(cur.fetchone()["q"])
-
-
 def _remove_shortage(cur, soldier_id, item_id, qty):
-    """מוריד כמות מהחוסרים הפתוחים, מהחדש לישן."""
-    if _shortage_qty(cur, soldier_id, item_id) < qty:
-        raise SignoffError("אי אפשר: אין חוסר פתוח בכמות הזו")
+    """מוריד כמות מהחוסרים הפתוחים, מהחדש לישן.
+    קודם נועלים את שורות החוסר ורק אז סופרים אותן. אם שני משתמשים סוגרים את אותו חוסר באותו רגע,
+    השני מחכה לראשון, ואז רואה שהחוסר כבר נסגר ונדחה. (קודם הספירה הייתה לפני הנעילה, ושניהם התקבלו.)"""
     cur.execute(
         "SELECT id, quantity FROM shortages WHERE soldier_id = %s AND equipment_type_id = %s ORDER BY created_at DESC, id DESC FOR UPDATE",
         (soldier_id, item_id),
     )
+    rows = cur.fetchall()
+    if sum(r["quantity"] for r in rows) < qty:
+        raise SignoffError("אי אפשר: אין חוסר פתוח בכמות הזו")
     left = qty
-    for r in cur.fetchall():
+    for r in rows:
         if left <= 0:
             break
         if r["quantity"] <= left:
