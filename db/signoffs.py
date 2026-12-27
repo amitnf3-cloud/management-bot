@@ -135,7 +135,7 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
         former_soldiers = []
         if include_stock:
             cur.execute(
-                """SELECT soldier_id, equipment_type_id, SUM(quantity) AS qty
+                """SELECT soldier_id, equipment_type_id, SUM(quantity) AS qty, MIN(created_at) AS since
                    FROM shortages GROUP BY soldier_id, equipment_type_id HAVING SUM(quantity) > 0"""
             )
             rows = cur.fetchall()
@@ -154,7 +154,9 @@ def get_snapshot(telegram_id: str, include_last4: bool, include_stock: bool = Fa
                         s["notes"] = r["notes"]
                     former_soldiers.append(s)
             shown = visible | {s["id"] for s in former_soldiers}
-            shortages = [{"soldier_id": r["soldier_id"], "item_id": r["equipment_type_id"], "qty": int(r["qty"])}
+            # since: מתי נפתח החוסר, כדי שבדוח יראו כמה זמן הוא פתוח
+            shortages = [{"soldier_id": r["soldier_id"], "item_id": r["equipment_type_id"], "qty": int(r["qty"]),
+                          "since": r["since"].isoformat() + "Z" if r["since"] else None}
                          for r in rows if r["soldier_id"] in shown]
 
         return {

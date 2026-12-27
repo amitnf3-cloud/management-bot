@@ -22,12 +22,17 @@ function deskBasketBusy() {
   return d.sel && state.basket && state.basket.soldierId === d.sel && state.basket.items.size > 0;
 }
 
-function deskSelect(id) {
+async function deskSelect(id) {
   const d = deskState();
   if (d.sel === id) { deskFocus("ditem"); return; }
   if (deskBasketBusy()) {
     const cur = soldierById(d.sel);
-    if (!window.confirm("הסל של " + (cur ? cur.name : "החייל") + " עוד לא נחתם. לעבור לחייל אחר ולמחוק אותו?")) return;
+    const ok = await askConfirm({
+      title: "הסל של " + (cur ? cur.name : "החייל") + " עוד לא נחתם",
+      text: "אם תעבור לחייל אחר, הסל יימחק:", lines: itemLines(Array.from(state.basket.items, ([id2, qty]) => ({ id: id2, qty }))),
+      ok: "עבור ומחק את הסל", danger: true, cancel: "הישאר בסל",
+    });
+    if (!ok) return;
   }
   d.sel = id;
   state.basket = { soldierId: id, items: new Map(), kits: new Set(), adding: false, q: "" };
@@ -37,9 +42,9 @@ function deskSelect(id) {
   deskFocus("ditem");
 }
 
-function deskClear() {
+async function deskClear() {
   const d = deskState();
-  if (deskBasketBusy() && !window.confirm("לבטל את הסל ולחזור לרשימה?")) return;
+  if (deskBasketBusy() && !(await askConfirm({ title: "למחוק את הסל ולחזור לרשימה?", text: "הפריטים שבחרת לא יישמרו.", ok: "מחק את הסל", danger: true, cancel: "הישאר בסל" }))) return;
   d.sel = null; d.sig = null; d.err = ""; d.iq = ""; d.iopen = false; d.notes = {};
   state.basket = null;
   render(false);
