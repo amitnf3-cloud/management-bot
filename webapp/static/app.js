@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.12.1";
+const APP_VERSION = "0.13.1";
 const SYNC_EVERY_MS = 15000;
 // כל המכשירים רואים פעולות של מכשירים אחרים תוך 20 שניות. הנתונים קטנים, והעומס על השרת זניח.
 const SNAPSHOT_EVERY_MS = 20000;
@@ -264,14 +264,14 @@ function recentActivity() {
     rows.push({
       id: op.client_op_id, soldier_id: op.soldier_id, time: op.client_time,
       units: op.items.reduce((n, i) => n + i.qty, 0), kinds: op.items.length,
-      status: op.status, error: op.error, voided: isVoided(op.client_op_id), local: op,
+      status: op.status, error: op.error, voided: isVoided(op.client_op_id), local: op, needs_review: !!op.needs_review,
     });
   }
   for (const s of (state.snap && state.snap.my_signoffs) || []) {
     if (seen.has(s.client_op_id)) continue;
     rows.push({
       id: s.client_op_id, soldier_id: s.soldier_id, soldier_name: s.soldier_name, time: s.time, units: s.units, kinds: s.kinds,
-      status: "saved", voided: s.voided || isVoided(s.client_op_id), local: null,
+      status: "saved", voided: s.voided || isVoided(s.client_op_id), local: null, needs_review: !!s.needs_review,
     });
   }
   for (const op of state.ops.filter((o) => o.type === "soldier_op")) {
@@ -462,6 +462,7 @@ function activityRow(r) {
   if (r.voided) { sub = "בוטל"; dot = "dot-void"; }
   else if (r.status === "pending") { sub = "ממתין לשליחה"; dot = "dot-pending"; }
   else if (r.status === "rejected") { sub = "נדחה: " + (r.error || ""); dot = "dot-error"; }
+  else if (r.needs_review) { sub = "ספרות לא תואמות למ״א"; dot = "dot-pending"; }
   else { sub = "נשמר בשרת"; dot = "dot-ok"; }
   return h("li", { class: "row" },
     h("span", { class: "dot " + dot, "aria-hidden": "true" }),
@@ -626,6 +627,12 @@ function screenSoldier(scr) {
         h("button", { type: "button", class: "btn btn-ghost", onclick: () => startSoldierOp(s.id, "return") }, icon("undo", 18), "זיכוי"),
         h("button", { type: "button", class: "btn btn-ghost", onclick: () => startSoldierOp(s.id, "shortage") }, icon("warn", 18), "דיווח חוסר")) : null) : null,
     h("main", { class: "stack-sm pad" },
+      (() => {
+        // טפסים שאושרו בספרות שלא תואמות למספר האישי השמור. נשמרו (הפעולה קרתה בשטח), אבל כדאי לבדוק.
+        const n = canSign && state.snap.digit_review ? state.snap.digit_review[String(s.id)] || 0 : 0;
+        return n ? h("p", { class: "card card-warn" },
+          (n === 1 ? "טופס אחד אושר" : n + " טפסים אושרו") + " בארבע ספרות שלא תואמות למספר האישי השמור. כדאי לבדוק עם החייל.") : null;
+      })(),
       h("h2", { class: "sec" }, "חתום כרגע על"),
       held.length ? h("ul", { class: "list" },
         shown.map((x) => h("li", { class: "row row-tight" }, h("span", { class: "row-title grow" }, x.name), h("b", { class: "qty" }, String(x.qty)))),
@@ -1201,6 +1208,7 @@ async function sync(manual, refresh) {
         if (!op) continue;
         if (r.status === "saved" || r.status === "duplicate") {
           op.status = r.status; op.synced_at = Date.now(); sent = true;
+          if (r.needs_review) op.needs_review = true;
         } else if (r.status === "rejected") {
           op.status = "rejected"; op.error = r.error; sent = true;
           toast("פעולה נדחתה: " + r.error);
