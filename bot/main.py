@@ -1,5 +1,9 @@
 """
-בוט טלגרם לניהול חתימות ציוד - צנחנים
+בוט טלגרם לניהול חתימות ציוד - צנחנים.
+
+מדצמבר 2026 הבוט לקריאה בלבד: דוחות, קבצי אקסל, קוד כניסה לאפליקציה וחיבור לפי מספר טלפון.
+החתמה, זיכוי, חוסרים, ניהול חיילים ורישום מול הגדוד נעשים רק באפליקציה. כך יש מקום אחד
+שכותב למסד, עם נעילות, שמירה כפולה מוגנת ובדיקת הרשאות אחידה.
 """
 import os
 import sys
@@ -18,7 +22,6 @@ from telegram.ext import (
 )
 
 from db import operations as ops
-from db.catalog import ITEM_ALIASES, KITS, QTY_ITEMS
 from db.excel_export import build_full_report, build_shortage_report, build_battalion_inventory_report
 from bot import access
 from db import app_auth, app_users
@@ -28,28 +31,14 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-(CHOOSE_ACTION, CHOOSE_PLATOON, CHOOSE_SOLDIER, CHOOSE_ITEM, CHOOSE_QTY,
- ADD_SOLDIER_NAME, ADD_SOLDIER_PLATOON, REMOVE_SOLDIER_CONFIRM,
- BATTALION_ITEM_NAME, BATTALION_ITEM_QTY, BATTALION_ITEM_HOLDER, BATTALION_NEW_HOLDER_NAME,
- BATTALION_RETURN_HOLDER, BATTALION_RETURN_ITEM, BATTALION_RETURN_QTY) = range(15)
+CHOOSE_ACTION, CHOOSE_PLATOON = range(2)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 if not BOT_TOKEN:
     raise RuntimeError("BOT_TOKEN לא נמצא - ודא שקובץ .env קיים ומכיל BOT_TOKEN=...")
 
 MAIN_MENU_BUTTON = [InlineKeyboardButton("🔄 תפריט ראשי", callback_data="menu")]
-CONTINUE_BUTTON = [InlineKeyboardButton("➕ עוד פריט לאותו חייל", callback_data="continue_soldier")]
-
-
-def _make_undo_button(action: str, soldier_id: int, item_id: int, qty: int):
-    """כפתור ביטול שנושא בתוכו את פרטי הפעולה המדויקת - כך שהוא תמיד מבטל
-    בדיוק את מה שהוא מציג, גם אם המשתמש כבר ביצע פעולות נוספות אחריו"""
-    return [InlineKeyboardButton(
-        "↩️ בטל פעולה זו",
-        callback_data=f"undo_{action}_{soldier_id}_{item_id}_{qty}"
-    )]
-
-ACTION_LABELS = {"issue": "החתמה", "return": "זיכוי", "shortage": "דיווח חוסר"}
+MOVED_TEXT = "החתמה, זיכוי, חוסרים וניהול חיילים עברו לאפליקציה. בבוט נשארו דוחות וקוד כניסה."
 
 async def send_private_report(context: ContextTypes.DEFAULT_TYPE, user_id: int, text: str, kind: str):
     prev_id = context.user_data.get(f"last_msg_{kind}")
@@ -75,66 +64,6 @@ async def send_private_document(context: ContextTypes.DEFAULT_TYPE, user_id: int
     context.user_data[f"last_msg_{kind}"] = msg.message_id
 
 
-def _do_battalion_issue(context: ContextTypes.DEFAULT_TYPE, holder_id: int, tg_id: str, performer_name: str) -> str:
-    name = context.user_data["battalion_item_name"]
-    qty = context.user_data["battalion_item_qty"]
-    item_id, created = ops.get_or_create_battalion_equipment(name)
-    ops.increase_total_quantity(item_id, qty)
-    ops.issue_to_holder(holder_id, item_id, qty, tg_id, performer_name)
-    note = " (פריט חדש נוצר במערכת)" if created else ""
-    return f"✅ נקלט מול הגדוד: {name} x{qty}{note}"
-
-
-def _build_item_buttons(action: str, soldier_id: int):
-    """בונה את כפתורי בחירת הפריט - קיטים+כל הרשימה בהחתמה, רק מוחזק בזיכוי/חוסר.
-    מחזיר None אם אין מה להציג (זיכוי/חוסר לחייל שלא מחזיק כלום)."""
-    if action in ("return", "shortage"):
-        holdings = ops.get_soldier_holdings_with_ids(soldier_id)
-        if not holdings:
-            return None
-        buttons = [[InlineKeyboardButton(f"{h['name']} (יש: {h['quantity']})", callback_data=f"it_{h['id']}")]
-                   for h in holdings]
-    else:
-        kit_buttons = [[InlineKeyboardButton(kit["label"], callback_data=kit_id)]
-                       for kit_id, kit in KITS.items()]
-        items = ops.get_equipment_types(layer="personal")
-        item_buttons = [[InlineKeyboardButton(i["name"], callback_data=f"it_{i['id']}")]
-                        for i in items]
-        buttons = kit_buttons + item_buttons
-    buttons.append(MAIN_MENU_BUTTON)
-    return buttons
-
-
-async def _finalize_item_action(update: Update, context: ContextTypes.DEFAULT_TYPE, qty: int):
-    query = update.callback_query
-    action = context.user_data["action"]
-    soldier_id = context.user_data["soldier_id"]
-    item_id = context.user_data["item_id"]
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-
-    undo_button = _make_undo_button(action, soldier_id, item_id, qty)
-    extra_buttons = [CONTINUE_BUTTON, undo_button, MAIN_MENU_BUTTON]
-
-    try:
-        if action == "issue":
-            ops.issue_equipment(soldier_id, item_id, qty, tg_id, performer_name)
-            text = f"✅ הוחתם בהצלחה ({qty} יח')"
-        elif action == "return":
-            ops.return_equipment(soldier_id, item_id, qty, tg_id, performer_name)
-            text = f"✅ זוכה בהצלחה ({qty} יח')"
-        elif action == "shortage":
-            ops.report_shortage(soldier_id, item_id, qty, tg_id, performer_name)
-            text = f"✅ דווח חוסר ({qty} יח') - יופיע בדוח החוסרים"
-        else:
-            text = "פעולה לא מזוהה."
-            extra_buttons = [MAIN_MENU_BUTTON]
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(extra_buttons))
-    except ValueError as e:
-        await query.edit_message_text(f"❌ שגיאה: {e}", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-
-    return ConversationHandler.END
-
 
 async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via_message=False):
     user = update.effective_user
@@ -145,31 +74,25 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via
         await ask_for_phone(update)
         return ConversationHandler.END
 
-    buttons = []
-    if access.can_edit(tg_id):
+    buttons = [[InlineKeyboardButton("📊 דוח מחלקה", callback_data="report")]]
+    if level in ("full", "mefaleg"):
         buttons.append([
-            InlineKeyboardButton("📤 החתמה", callback_data="issue"),
-            InlineKeyboardButton("📥 זיכוי", callback_data="return"),
+            InlineKeyboardButton("⚠️ דוח חוסרים", callback_data="missing"),
+            InlineKeyboardButton("📦 מצב מחסן", callback_data="warehouse"),
         ])
+        buttons.append([InlineKeyboardButton("📋 מלאי מול הגדוד", callback_data="battalion_inventory")])
         buttons.append([
-            InlineKeyboardButton("📊 דוח מחלקה", callback_data="report"),
-            InlineKeyboardButton("⚠️ חוסרים", callback_data="sub_shortage"),
+            InlineKeyboardButton("📥 אקסל מחלקות", callback_data="export_excel"),
+            InlineKeyboardButton("📥 אקסל חוסרים", callback_data="export_shortage"),
         ])
-        buttons.append([
-            InlineKeyboardButton("👥 ניהול חיילים", callback_data="sub_soldiers"),
-            InlineKeyboardButton("🎖️ מול הגדוד", callback_data="sub_battalion"),
-        ])
-        buttons.append([
-            InlineKeyboardButton("📦 מלאי ודוחות", callback_data="sub_reports"),
-        ])
-    else:
-        buttons.append([InlineKeyboardButton("📊 דוח מחלקה", callback_data="report")])
+        buttons.append([InlineKeyboardButton("📥 אקסל מול הגדוד", callback_data="export_battalion")])
     buttons.append([InlineKeyboardButton("🔑 קוד כניסה לאפליקציה", callback_data="app_login")])
 
+    text = "מה תרצה לעשות?\n\n" + MOVED_TEXT
     if via_message:
-        await update.message.reply_text("מה תרצה לעשות?", reply_markup=InlineKeyboardMarkup(buttons))
+        await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(buttons))
     else:
-        await update.callback_query.edit_message_text("מה תרצה לעשות?", reply_markup=InlineKeyboardMarkup(buttons))
+        await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(buttons))
     return CHOOSE_ACTION
 
 
@@ -260,51 +183,20 @@ async def back_to_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return await show_main_menu(update, context, via_message=False)
 
 
-async def continue_same_soldier(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def stale_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """כפתור מהודעה ישנה (החתמה, זיכוי, ביטול וכו׳) שכבר לא קיים בבוט: לא עושים כלום במסד, רק מסבירים."""
     query = update.callback_query
-    await query.answer()
-    action = context.user_data.get("action")
-    soldier_id = context.user_data.get("soldier_id")
-    if not action or not soldier_id:
-        return await show_main_menu(update, context, via_message=False)
-    buttons = _build_item_buttons(action, soldier_id)
-    if buttons is None:
-        await query.edit_message_text("החייל הזה לא מחזיק כרגע שום ציוד.",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return ConversationHandler.END
-    await query.edit_message_text("בחר פריט ציוד נוסף:", reply_markup=InlineKeyboardMarkup(buttons))
-    return CHOOSE_ITEM
-
-
-async def undo_specific_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    # פורמט: undo_<action>_<soldier_id>_<item_id>_<qty>
-    parts = query.data.split("_")
-    action, soldier_id, item_id, qty = parts[1], int(parts[2]), int(parts[3]), int(parts[4])
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-    item_name = ops.get_equipment_type_name(item_id) or "הפריט"
-
     try:
-        if action == "issue":
-            ops.return_equipment(soldier_id, item_id, qty, tg_id, performer_name, notes="ביטול פעולה")
-        elif action == "return":
-            ops.issue_equipment(soldier_id, item_id, qty, tg_id, performer_name, notes="ביטול פעולה")
-        elif action == "shortage":
-            ops.undo_shortage(soldier_id, item_id, qty, tg_id, performer_name)
-        else:
-            await query.edit_message_text("לא ניתן לבטל פעולה מסוג זה.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
+        await query.answer(MOVED_TEXT, show_alert=True)
+    except Exception:
+        logger.exception("answering stale button failed")
+    return ConversationHandler.END
 
-        await query.edit_message_text(
-            f"✅ בוטל: {item_name} ({qty} יח')",
-            reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON])
-        )
-    except ValueError as e:
-        await query.edit_message_text(f"❌ לא ניתן לבטל: {e}", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
+
+async def _moved(query):
+    """כפתור ישן אחרי שכבר ענינו לטלגרם: מחליפים את ההודעה בהסבר."""
+    await query.edit_message_text(MOVED_TEXT, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
     return ConversationHandler.END
 
 
@@ -319,47 +211,6 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_app_login_code(update, context)
         return ConversationHandler.END
 
-    # -------- תת-תפריטים --------
-    if action == "sub_shortage":
-        buttons = [
-            [InlineKeyboardButton("🆘 דיווח חוסר", callback_data="shortage")],
-            [InlineKeyboardButton("📊 דוח חוסרים", callback_data="missing")],
-            [InlineKeyboardButton("📥 יצוא חוסרים", callback_data="export_shortage")],
-            MAIN_MENU_BUTTON,
-        ]
-        await query.edit_message_text("ניהול חוסרים:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_ACTION
-
-    if action == "sub_soldiers":
-        buttons = [
-            [InlineKeyboardButton("➕ הוסף חייל", callback_data="add_soldier")],
-            [InlineKeyboardButton("🗑️ הסר חייל", callback_data="remove_soldier")],
-            MAIN_MENU_BUTTON,
-        ]
-        await query.edit_message_text("ניהול חיילים:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_ACTION
-
-    if action == "sub_battalion":
-        buttons = [
-            [InlineKeyboardButton("🎖️ חתמנו מול הגדוד", callback_data="battalion_add")],
-            [InlineKeyboardButton("📤 זיכוי מול הגדוד", callback_data="battalion_return")],
-            [InlineKeyboardButton("📋 מלאי מול הגדוד", callback_data="battalion_inventory")],
-            [InlineKeyboardButton("📥 יצוא מול הגדוד", callback_data="export_battalion")],
-            MAIN_MENU_BUTTON,
-        ]
-        await query.edit_message_text("ציוד מול הגדוד:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_ACTION
-
-    if action == "sub_reports":
-        buttons = [
-            [InlineKeyboardButton("📦 מצב מחסן", callback_data="warehouse")],
-            [InlineKeyboardButton("📥 יצוא אקסל - מחלקות", callback_data="export_excel")],
-            MAIN_MENU_BUTTON,
-        ]
-        await query.edit_message_text("מלאי ודוחות:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_ACTION
-
-    # -------- פעולות בפועל --------
     if action == "report":
         allowed = access.only_platoon(tg_id)
         buttons = [[InlineKeyboardButton(p["name"], callback_data=f"rp_{p['id']}")]
@@ -378,26 +229,6 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     for p in ops.get_platoons()]
         buttons.append(MAIN_MENU_BUTTON)
         await query.edit_message_text("דוח חוסרים - בחר מחלקה:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_PLATOON
-
-    if action == "add_soldier":
-        if not access.can_edit(tg_id):
-            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        await query.edit_message_text("כתוב את שם החייל המלא:",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return ADD_SOLDIER_NAME
-
-    if action == "remove_soldier":
-        if not access.can_edit(tg_id):
-            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        buttons = [[InlineKeyboardButton(p["name"], callback_data=f"pl_{p['id']}")]
-                   for p in ops.get_platoons()]
-        buttons.append(MAIN_MENU_BUTTON)
-        await query.edit_message_text("הסרת חייל - בחר מחלקה:", reply_markup=InlineKeyboardMarkup(buttons))
         return CHOOSE_PLATOON
 
     if action == "warehouse":
@@ -485,43 +316,7 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                        reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
         return ConversationHandler.END
 
-    if action == "battalion_add":
-        if not access.can_edit(tg_id):
-            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        await query.edit_message_text("על מה חתמנו מול הגדוד? (כתוב את שם הציוד)",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return BATTALION_ITEM_NAME
-
-    if action == "battalion_return":
-        if not access.can_edit(tg_id):
-            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        holders = ops.get_battalion_holders()
-        if not holders:
-            await query.edit_message_text("אין עדיין אף איש מפל\"ג רשום מול הגדוד.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        buttons = [[InlineKeyboardButton(h["name"], callback_data=f"brh_{h['id']}")] for h in holders]
-        buttons.append(MAIN_MENU_BUTTON)
-        await query.edit_message_text("זיכוי מול הגדוד - מי מחזיר?", reply_markup=InlineKeyboardMarkup(buttons))
-        return BATTALION_RETURN_HOLDER
-
-    if action in ("issue", "return", "shortage"):
-        if not access.can_edit(tg_id):
-            await query.edit_message_text("אין לך הרשאה לפעולה הזו.",
-                                           reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-            return ConversationHandler.END
-        buttons = [[InlineKeyboardButton(p["name"], callback_data=f"pl_{p['id']}")]
-                   for p in ops.get_platoons()]
-        buttons.append(MAIN_MENU_BUTTON)
-        label = ACTION_LABELS[action]
-        await query.edit_message_text(f"{label} - בחר מחלקה:", reply_markup=InlineKeyboardMarkup(buttons))
-        return CHOOSE_PLATOON
-
-    return ConversationHandler.END
+    return await _moved(query)
 
 
 async def choose_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -541,10 +336,11 @@ async def choose_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not rows:
             text = "אין נתונים למחלקה זו עדיין."
         else:
+            # לפי מזהה החייל ולא לפי השם: שני חיילים עם אותו שם מקבלים כל אחד שורה משלו.
             grouped = {}
             for r in rows:
-                grouped.setdefault(r["full_name"], []).append(f"{r['item']} x{r['quantity']}")
-            lines = [f"{name}: {', '.join(items)}" for name, items in grouped.items()]
+                grouped.setdefault(r["soldier_id"], (r["full_name"], []))[1].append(f"{r['item']} x{r['quantity']}")
+            lines = [f"{name}: {', '.join(items)}" for name, items in grouped.values()]
             text = "📊 דוח מחלקה:\n\n" + "\n".join(lines)
         await send_private_report(context, tg_id, text, kind="platoon_report")
         await query.edit_message_text("✅ הדוח נשלח אליך בהודעה פרטית.",
@@ -575,235 +371,7 @@ async def choose_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                        reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
         return ConversationHandler.END
 
-    platoon_id = int(data.split("_")[1])
-    context.user_data["platoon_id"] = platoon_id
-    soldiers = ops.get_soldiers_by_platoon(platoon_id, recent_tg_id=str(tg_id))
-    if not soldiers:
-        await query.edit_message_text("אין חיילים רשומים במחלקה זו עדיין.",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return ConversationHandler.END
-
-    buttons = [[InlineKeyboardButton(s["full_name"], callback_data=f"sd_{s['id']}")]
-               for s in soldiers]
-    buttons.append(MAIN_MENU_BUTTON)
-    await query.edit_message_text("בחר חייל:", reply_markup=InlineKeyboardMarkup(buttons))
-    return CHOOSE_SOLDIER
-
-
-async def choose_soldier(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    soldier_id = int(query.data.split("_")[1])
-    context.user_data["soldier_id"] = soldier_id
-    action = context.user_data["action"]
-
-    if action == "remove_soldier":
-        name = ops.get_soldier_name(soldier_id)
-        buttons = [
-            [InlineKeyboardButton("✅ כן, הסר", callback_data=f"confirm_remove_{soldier_id}")],
-            [InlineKeyboardButton("❌ ביטול", callback_data="menu")],
-        ]
-        await query.edit_message_text(
-            f"בטוח שאתה רוצה להסיר את {name}?\nזה לא מוחק היסטוריה, רק מסמן אותו כלא-פעיל.",
-            reply_markup=InlineKeyboardMarkup(buttons)
-        )
-        return REMOVE_SOLDIER_CONFIRM
-
-    buttons = _build_item_buttons(action, soldier_id)
-    if buttons is None:
-        await query.edit_message_text("החייל הזה לא מחזיק כרגע שום ציוד.",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return ConversationHandler.END
-    await query.edit_message_text("בחר פריט ציוד:", reply_markup=InlineKeyboardMarkup(buttons))
-    return CHOOSE_ITEM
-
-
-async def confirm_remove_soldier(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    soldier_id = int(query.data.split("_")[2])
-    name = ops.get_soldier_name(soldier_id)
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-    returned_count = ops.deactivate_soldier(soldier_id, tg_id, performer_name)
-    text = f"✅ {name} הוסר בהצלחה."
-    if returned_count:
-        text += f"\n📦 {returned_count} סוגי פריטים הוחזרו אוטומטית למחסן."
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-    return ConversationHandler.END
-
-
-async def choose_item(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    data = query.data
-
-    if data in KITS:
-        soldier_id = context.user_data["soldier_id"]
-        tg_id = str(update.effective_user.id)
-        performer_name = update.effective_user.full_name
-        kit = KITS[data]
-        lines, missing = [], []
-        for item_name, qty in kit["items"]:
-            item_id = None
-            for name in [item_name] + ITEM_ALIASES.get(item_name, []):
-                item_id = ops.get_equipment_type_id_by_name(name)
-                if item_id is not None:
-                    break
-            if item_id is None:
-                missing.append(item_name)
-                continue
-            ops.issue_equipment(soldier_id, item_id, qty, tg_id, performer_name)
-            lines.append(f"{item_name} x{qty}")
-        text = f"✅ הוחתם {kit['label']}:\n\n" + "\n".join(lines)
-        if missing:
-            text += "\n\n⚠️ לא נמצאו במערכת (דולגו): " + ", ".join(missing)
-        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup([CONTINUE_BUTTON, MAIN_MENU_BUTTON]))
-        return ConversationHandler.END
-
-    item_id = int(data.split("_")[1])
-    context.user_data["item_id"] = item_id
-    item_name = ops.get_equipment_type_name(item_id)
-
-    if item_name not in QTY_ITEMS:
-        return await _finalize_item_action(update, context, qty=1)
-
-    buttons = [
-        [InlineKeyboardButton(str(n), callback_data=f"qty_{n}") for n in range(1, 6)],
-        [InlineKeyboardButton(str(n), callback_data=f"qty_{n}") for n in range(6, 11)],
-    ]
-    buttons.append(MAIN_MENU_BUTTON)
-    await query.edit_message_text("כמה יחידות?", reply_markup=InlineKeyboardMarkup(buttons))
-    return CHOOSE_QTY
-
-
-async def choose_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    qty = int(query.data.split("_")[1])
-    return await _finalize_item_action(update, context, qty)
-
-
-async def add_soldier_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["new_soldier_name"] = update.message.text.strip()
-    buttons = [[InlineKeyboardButton(p["name"], callback_data=f"asp_{p['id']}")]
-               for p in ops.get_platoons()]
-    buttons.append(MAIN_MENU_BUTTON)
-    await update.message.reply_text("לאיזו מחלקה?", reply_markup=InlineKeyboardMarkup(buttons))
-    return ADD_SOLDIER_PLATOON
-
-
-async def add_soldier_platoon(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    platoon_id = int(query.data.split("_")[1])
-    name = context.user_data["new_soldier_name"]
-    ops.add_soldier(name, platoon_id)
-    await query.edit_message_text(f"✅ החייל {name} נוסף בהצלחה, חתום על 0 פריטים.",
-                                   reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-    return ConversationHandler.END
-
-
-async def battalion_item_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["battalion_item_name"] = update.message.text.strip()
-    await update.message.reply_text(
-        "כמה יחידות? (כתוב מספר)", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON])
-    )
-    return BATTALION_ITEM_QTY
-
-
-async def battalion_item_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip()
-    if not text.isdigit() or int(text) <= 0:
-        await update.message.reply_text(
-            "צריך מספר חיובי. כמה יחידות?", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON])
-        )
-        return BATTALION_ITEM_QTY
-
-    context.user_data["battalion_item_qty"] = int(text)
-    holders = ops.get_battalion_holders()
-    buttons = [[InlineKeyboardButton(h["name"], callback_data=f"hold_{h['id']}")] for h in holders]
-    buttons.append([InlineKeyboardButton("➕ הוסף שם חדש", callback_data="new_holder")])
-    buttons.append(MAIN_MENU_BUTTON)
-    await update.message.reply_text("מי חתם על זה? (איש מפל\"ג)", reply_markup=InlineKeyboardMarkup(buttons))
-    return BATTALION_ITEM_HOLDER
-
-
-async def battalion_choose_holder(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-
-    if query.data == "new_holder":
-        await query.edit_message_text("מה השם המלא שלו?")
-        return BATTALION_NEW_HOLDER_NAME
-
-    holder_id = int(query.data.split("_")[1])
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-    text = _do_battalion_issue(context, holder_id, tg_id, performer_name)
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-    return ConversationHandler.END
-
-
-async def battalion_new_holder_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    name = update.message.text.strip()
-    holder_id = ops.create_battalion_holder(name)
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-    text = _do_battalion_issue(context, holder_id, tg_id, performer_name)
-    await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-    return ConversationHandler.END
-
-
-async def battalion_return_choose_holder(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    holder_id = int(query.data.split("_")[1])
-    context.user_data["battalion_holder_id"] = holder_id
-    holdings = ops.get_holder_holdings_with_ids(holder_id)
-    if not holdings:
-        await query.edit_message_text("האיש הזה לא מחזיק כרגע שום ציוד מול הגדוד.",
-                                       reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-        return ConversationHandler.END
-    buttons = [[InlineKeyboardButton(f"{h['name']} (יש: {h['quantity']})", callback_data=f"bri_{h['id']}")]
-               for h in holdings]
-    buttons.append(MAIN_MENU_BUTTON)
-    await query.edit_message_text("על איזה פריט מזכים?", reply_markup=InlineKeyboardMarkup(buttons))
-    return BATTALION_RETURN_ITEM
-
-
-async def battalion_return_choose_item(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    item_id = int(query.data.split("_")[1])
-    context.user_data["battalion_return_item_id"] = item_id
-    buttons = [
-        [InlineKeyboardButton(str(n), callback_data=f"brq_{n}") for n in range(1, 6)],
-        [InlineKeyboardButton(str(n), callback_data=f"brq_{n}") for n in range(6, 11)],
-    ]
-    buttons.append(MAIN_MENU_BUTTON)
-    await query.edit_message_text("כמה יחידות מזכים?", reply_markup=InlineKeyboardMarkup(buttons))
-    return BATTALION_RETURN_QTY
-
-
-async def battalion_return_qty(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    qty = int(query.data.split("_")[1])
-    holder_id = context.user_data["battalion_holder_id"]
-    item_id = context.user_data["battalion_return_item_id"]
-    tg_id = str(update.effective_user.id)
-    performer_name = update.effective_user.full_name
-
-    try:
-        ops.return_from_battalion(holder_id, item_id, qty, tg_id, performer_name)
-        await query.edit_message_text(
-            f"✅ זוכה בהצלחה מול הגדוד ({qty} יח') - ירד גם מהתכולה הכוללת שלנו",
-            reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON])
-        )
-    except ValueError as e:
-        await query.edit_message_text(f"❌ שגיאה: {e}", reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
-    return ConversationHandler.END
+    return await _moved(query)
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -811,21 +379,31 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    """כל תקלה (מסד לא זמין, טלגרם לא עונה) נרשמת ביומן, והמשתמש מקבל הודעה במקום שקט."""
+    logger.error("bot handler failed", exc_info=context.error)
+    try:
+        if isinstance(update, Update) and update.effective_chat:
+            await update.effective_chat.send_message("משהו השתבש. נסה שוב בעוד רגע.")
+    except Exception:
+        pass
+
+
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
 
-    common_entry_points = [
+    common = [
         CommandHandler("start", start),
         CommandHandler("login", send_app_login_code),
         MessageHandler(filters.CONTACT, receive_contact),
         CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-        CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
-        CallbackQueryHandler(undo_specific_action, pattern="^undo_"),
         MessageHandler(filters.TEXT & ~filters.COMMAND, start),
+        # כל כפתור אחר הוא מהודעה ישנה מלפני שהבוט עבר לקריאה בלבד
+        CallbackQueryHandler(stale_button),
     ]
 
     conv = ConversationHandler(
-        entry_points=common_entry_points,
+        entry_points=common,
         states={
             CHOOSE_ACTION: [
                 CallbackQueryHandler(back_to_menu, pattern="^menu$"),
@@ -833,72 +411,14 @@ def main():
             ],
             CHOOSE_PLATOON: [
                 CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(choose_platoon),
-            ],
-            CHOOSE_SOLDIER: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(choose_soldier),
-            ],
-            CHOOSE_ITEM: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(choose_item),
-            ],
-            CHOOSE_QTY: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(choose_qty),
-            ],
-            ADD_SOLDIER_NAME: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, add_soldier_name),
-            ],
-            ADD_SOLDIER_PLATOON: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(add_soldier_platoon),
-            ],
-            REMOVE_SOLDIER_CONFIRM: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(confirm_remove_soldier, pattern="^confirm_remove_"),
-            ],
-            BATTALION_ITEM_NAME: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, battalion_item_name),
-            ],
-            BATTALION_ITEM_QTY: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, battalion_item_qty),
-            ],
-            BATTALION_ITEM_HOLDER: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(battalion_choose_holder),
-            ],
-            BATTALION_NEW_HOLDER_NAME: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                MessageHandler(filters.TEXT & ~filters.COMMAND, battalion_new_holder_name),
-            ],
-            BATTALION_RETURN_HOLDER: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(battalion_return_choose_holder),
-            ],
-            BATTALION_RETURN_ITEM: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(battalion_return_choose_item),
-            ],
-            BATTALION_RETURN_QTY: [
-                CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-                CallbackQueryHandler(battalion_return_qty),
+                CallbackQueryHandler(choose_platoon, pattern="^(rp|ms)_"),
+                CallbackQueryHandler(stale_button),
             ],
         },
-        fallbacks=[
-            CommandHandler("cancel", cancel),
-            CommandHandler("login", send_app_login_code),
-            MessageHandler(filters.CONTACT, receive_contact),
-            CallbackQueryHandler(back_to_menu, pattern="^menu$"),
-            CallbackQueryHandler(continue_same_soldier, pattern="^continue_soldier$"),
-            CallbackQueryHandler(undo_specific_action, pattern="^undo_"),
-            MessageHandler(filters.TEXT & ~filters.COMMAND, start),
-        ],
+        fallbacks=[CommandHandler("cancel", cancel)] + common,
     )
     app.add_handler(conv)
+    app.add_error_handler(on_error)
 
     logger.info("הבוט עולה...")
     app.run_polling()

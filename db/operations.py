@@ -1,5 +1,8 @@
 """
 שכבת גישה למסד הנתונים - PostgreSQL (RDS)
+
+כאן רק חיבור וקריאות לדוחות. כל הכתיבה למסד נעשית מהאפליקציה (db/signoffs.py, db/soldier_ops.py,
+db/battalion.py, db/stock.py, db/soldiers_admin.py), עם נעילות ומזהה פעולה ייחודי.
 """
 import os
 from pathlib import Path
@@ -12,6 +15,11 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 
+# זמן המתנה מוגבל: כשהמסד לא עונה, בקשה נכשלת אחרי כמה שניות במקום להיתקע דקות ולתפוס את כל השרת.
+CONNECT_TIMEOUT = int(os.getenv("DB_CONNECT_TIMEOUT", "5"))
+STATEMENT_TIMEOUT_MS = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "15000"))
+
+
 def get_conn():
     conn = psycopg2.connect(
         host=os.getenv("DB_HOST", "database-1.c7ggwak60lzg.eu-north-1.rds.amazonaws.com"),
@@ -19,110 +27,11 @@ def get_conn():
         dbname=os.getenv("DB_NAME", "postgres"),
         user=os.getenv("DB_USER", "postgres"),
         password=os.getenv("DB_PASSWORD"),
+        connect_timeout=CONNECT_TIMEOUT,
+        options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
         cursor_factory=psycopg2.extras.RealDictCursor
     )
     return conn
-
-
-def issue_equipment(soldier_id, equipment_type_id, quantity,
-                     performed_by_tg_id=None, performed_by_name=None, notes=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE soldier_id=%s AND equipment_type_id=%s",
-            (soldier_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if existing:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = quantity + %s, updated_at = NOW() WHERE id=%s",
-                (quantity, existing["id"])
-            )
-        else:
-            cur.execute(
-                "INSERT INTO current_holdings (soldier_id, equipment_type_id, quantity) VALUES (%s, %s, %s)",
-                (soldier_id, equipment_type_id, quantity)
-            )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('issue', %s, %s, %s, %s, %s, %s)""",
-            (soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
-
-
-def return_equipment(soldier_id, equipment_type_id, quantity,
-                      performed_by_tg_id=None, performed_by_name=None, notes=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE soldier_id=%s AND equipment_type_id=%s",
-            (soldier_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if not existing or existing["quantity"] < quantity:
-            raise ValueError("לא ניתן לזכות יותר ממה שהחייל מחזיק בפועל")
-        new_qty = existing["quantity"] - quantity
-        if new_qty == 0:
-            cur.execute("DELETE FROM current_holdings WHERE id=%s", (existing["id"],))
-        else:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = %s, updated_at = NOW() WHERE id=%s",
-                (new_qty, existing["id"])
-            )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('return', %s, %s, %s, %s, %s, %s)""",
-            (soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
-
-
-def report_shortage(soldier_id, equipment_type_id, quantity,
-                     performed_by_tg_id=None, performed_by_name=None, notes=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE soldier_id=%s AND equipment_type_id=%s",
-            (soldier_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if not existing or existing["quantity"] < quantity:
-            raise ValueError("לא ניתן לדווח חוסר על יותר ממה שהחייל מחזיק בפועל")
-        new_qty = existing["quantity"] - quantity
-        if new_qty == 0:
-            cur.execute("DELETE FROM current_holdings WHERE id=%s", (existing["id"],))
-        else:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = %s, updated_at = NOW() WHERE id=%s",
-                (new_qty, existing["id"])
-            )
-        cur.execute(
-            "INSERT INTO shortages (soldier_id, equipment_type_id, quantity, reported_by_tg_id, reported_by_name, notes) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            (soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('missing', %s, %s, %s, %s, %s, %s)""",
-            (soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
 
 
 def get_shortage_report(platoon_id=None):
@@ -140,36 +49,6 @@ def get_shortage_report(platoon_id=None):
             params = (platoon_id,)
         query += " ORDER BY s.full_name, et.name"
         cur.execute(query, params)
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def get_soldier_status(soldier_id):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """SELECT et.name, ch.quantity FROM current_holdings ch
-               JOIN equipment_types et ON et.id = ch.equipment_type_id
-               WHERE ch.soldier_id = %s ORDER BY et.name""",
-            (soldier_id,)
-        )
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def get_soldier_holdings_with_ids(soldier_id):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """SELECT et.id, et.name, ch.quantity FROM current_holdings ch
-               JOIN equipment_types et ON et.id = ch.equipment_type_id
-               WHERE ch.soldier_id = %s ORDER BY et.name""",
-            (soldier_id,)
-        )
         return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -212,28 +91,6 @@ def get_soldiers_with_nothing(platoon_id=None):
         conn.close()
 
 
-def get_equipment_type_id_by_name(name):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM equipment_types WHERE name = %s AND is_active = 1", (name,))
-        row = cur.fetchone()
-        return row["id"] if row else None
-    finally:
-        conn.close()
-
-
-def get_equipment_type_name(equipment_type_id):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT name FROM equipment_types WHERE id = %s", (equipment_type_id,))
-        row = cur.fetchone()
-        return row["name"] if row else None
-    finally:
-        conn.close()
-
-
 def get_recent_soldier_ids(performed_by_tg_id, platoon_id, limit=3):
     """3 החיילים האחרונים שהמשתמש הזה עבד איתם, במחלקה הזו - כדי שיופיעו ראשונים ברשימה"""
     conn = get_conn()
@@ -250,206 +107,6 @@ def get_recent_soldier_ids(performed_by_tg_id, platoon_id, limit=3):
             (performed_by_tg_id, platoon_id, limit)
         )
         return [r["soldier_id"] for r in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def get_last_transaction(performed_by_tg_id):
-    """הפעולה האחרונה שביצע משתמש מסוים - לצורך 'בטל פעולה אחרונה'"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT * FROM transactions WHERE performed_by_tg_id = %s ORDER BY created_at DESC LIMIT 1",
-            (performed_by_tg_id,)
-        )
-        row = cur.fetchone()
-        return dict(row) if row else None
-    finally:
-        conn.close()
-
-
-def undo_shortage(soldier_id, equipment_type_id, quantity,
-                   performed_by_tg_id=None, performed_by_name=None):
-    """מבטל דיווח חוסר - מחזיר לחייל ומוחק את רשומת החוסר התואמת האחרונה"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE soldier_id=%s AND equipment_type_id=%s",
-            (soldier_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if existing:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = quantity + %s, updated_at = NOW() WHERE id=%s",
-                (quantity, existing["id"])
-            )
-        else:
-            cur.execute(
-                "INSERT INTO current_holdings (soldier_id, equipment_type_id, quantity) VALUES (%s, %s, %s)",
-                (soldier_id, equipment_type_id, quantity)
-            )
-        cur.execute(
-            """DELETE FROM shortages WHERE id = (
-                   SELECT id FROM shortages WHERE soldier_id=%s AND equipment_type_id=%s
-                   ORDER BY created_at DESC LIMIT 1
-               )""",
-            (soldier_id, equipment_type_id)
-        )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('issue', %s, %s, %s, %s, %s, 'ביטול דיווח חוסר')""",
-            (soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name)
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def get_or_create_battalion_equipment(name):
-    """מחפש פריט ציוד 'מול הגדוד' לפי שם, ואם לא קיים - יוצר אותו (טקסט חופשי)"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM equipment_types WHERE name = %s AND layer = 'battalion'", (name,))
-        row = cur.fetchone()
-        if row:
-            return row["id"], False
-        cur.execute(
-            "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'battalion', 0) RETURNING id",
-            (name,)
-        )
-        new_id = cur.fetchone()["id"]
-        conn.commit()
-        return new_id, True
-    finally:
-        conn.close()
-
-
-def increase_total_quantity(equipment_type_id, delta):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "UPDATE equipment_types SET total_quantity = total_quantity + %s WHERE id = %s",
-            (delta, equipment_type_id)
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def get_battalion_holders():
-    """רשימת אנשי מפל\"ג שכבר חתמו על משהו מול הגדוד בעבר (לבחירה מרשימה, נמנע מכפילויות)"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT id, name FROM holders WHERE holder_type = 'battalion' ORDER BY name")
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def create_battalion_holder(name):
-    """יוצר איש מפל\"ג חדש ברשימה (כשמישהו מקליד שם שלא היה קודם)"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO holders (name, holder_type, platoon_id) VALUES (%s, 'battalion', NULL) RETURNING id",
-            (name,)
-        )
-        new_id = cur.fetchone()["id"]
-        conn.commit()
-        return new_id
-    finally:
-        conn.close()
-
-
-def issue_to_holder(holder_id, equipment_type_id, quantity,
-                     performed_by_tg_id=None, performed_by_name=None, notes=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE holder_id=%s AND equipment_type_id=%s",
-            (holder_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if existing:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = quantity + %s, updated_at = NOW() WHERE id=%s",
-                (quantity, existing["id"])
-            )
-        else:
-            cur.execute(
-                "INSERT INTO current_holdings (holder_id, equipment_type_id, quantity) VALUES (%s, %s, %s)",
-                (holder_id, equipment_type_id, quantity)
-            )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, holder_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('issue', %s, %s, %s, %s, %s, %s)""",
-            (holder_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
-
-
-def get_holder_holdings_with_ids(holder_id):
-    """מה מחזיק (איש מפל'ג) מחזיק כרגע - לצורך תפריט הזיכוי מול הגדוד"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """SELECT et.id, et.name, ch.quantity FROM current_holdings ch
-               JOIN equipment_types et ON et.id = ch.equipment_type_id
-               WHERE ch.holder_id = %s ORDER BY et.name""",
-            (holder_id,)
-        )
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
-
-
-def return_from_battalion(holder_id, equipment_type_id, quantity,
-                           performed_by_tg_id=None, performed_by_name=None, notes=None):
-    """זיכוי ציוד בחזרה לגדוד - בניגוד לזיכוי רגיל, זה גם מוריד מהתכולה הכוללת שלנו
-    (כי הציוד עוזב את הפלוגה לגמרי, לא חוזר ל'זמין במחסן שלנו')"""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, quantity FROM current_holdings WHERE holder_id=%s AND equipment_type_id=%s",
-            (holder_id, equipment_type_id)
-        )
-        existing = cur.fetchone()
-        if not existing or existing["quantity"] < quantity:
-            raise ValueError("לא ניתן לזכות יותר ממה שרשום כמוחתם")
-        new_qty = existing["quantity"] - quantity
-        if new_qty == 0:
-            cur.execute("DELETE FROM current_holdings WHERE id=%s", (existing["id"],))
-        else:
-            cur.execute(
-                "UPDATE current_holdings SET quantity = %s, updated_at = NOW() WHERE id=%s",
-                (new_qty, existing["id"])
-            )
-        cur.execute(
-            "UPDATE equipment_types SET total_quantity = total_quantity - %s WHERE id = %s",
-            (quantity, equipment_type_id)
-        )
-        cur.execute(
-            """INSERT INTO transactions
-               (action, holder_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-               VALUES ('return', %s, %s, %s, %s, %s, %s)""",
-            (holder_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-        )
-        conn.commit()
-        return True
     finally:
         conn.close()
 
@@ -578,56 +235,3 @@ def get_full_report_matrix(layer="personal"):
         })
     return item_names, platoons_data
 
-
-def add_soldier(full_name, platoon_id, personal_number=None):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO soldiers (full_name, platoon_id, personal_number) VALUES (%s, %s, %s) RETURNING id",
-            (full_name, platoon_id, personal_number)
-        )
-        new_id = cur.fetchone()["id"]
-        conn.commit()
-        return new_id
-    finally:
-        conn.close()
-
-
-def get_soldier_name(soldier_id):
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT full_name FROM soldiers WHERE id = %s", (soldier_id,))
-        row = cur.fetchone()
-        return row["full_name"] if row else None
-    finally:
-        conn.close()
-
-
-def deactivate_soldier(soldier_id, performed_by_tg_id=None, performed_by_name=None):
-    """הסרת חייל - מחזירה קודם את כל הציוד שהוא מחזיק למחסן (כמו זיכוי מלא),
-    ורק אז מסמנת אותו כלא-פעיל. בלי זה הציוד היה נשאר 'תקוע' לצמיתות."""
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT equipment_type_id, quantity FROM current_holdings WHERE soldier_id = %s",
-            (soldier_id,)
-        )
-        holdings = cur.fetchall()
-
-        for h in holdings:
-            cur.execute(
-                """INSERT INTO transactions
-                   (action, soldier_id, equipment_type_id, quantity, performed_by_tg_id, performed_by_name, notes)
-                   VALUES ('return', %s, %s, %s, %s, %s, 'הוחזר אוטומטית - הוסרת חייל')""",
-                (soldier_id, h["equipment_type_id"], h["quantity"], performed_by_tg_id, performed_by_name)
-            )
-
-        cur.execute("DELETE FROM current_holdings WHERE soldier_id = %s", (soldier_id,))
-        cur.execute("UPDATE soldiers SET is_active = 0 WHERE id = %s", (soldier_id,))
-        conn.commit()
-        return len(holdings)
-    finally:
-        conn.close()
