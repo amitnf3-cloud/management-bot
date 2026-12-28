@@ -80,12 +80,12 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, via
             InlineKeyboardButton("⚠️ דוח חוסרים", callback_data="missing"),
             InlineKeyboardButton("📦 מצב מחסן", callback_data="warehouse"),
         ])
-        buttons.append([InlineKeyboardButton("📋 מלאי מול הגדוד", callback_data="battalion_inventory")])
+        buttons.append([InlineKeyboardButton("📋 מול הגדוד", callback_data="battalion_inventory")])
         buttons.append([
-            InlineKeyboardButton("📥 אקסל מחלקות", callback_data="export_excel"),
-            InlineKeyboardButton("📥 אקסל חוסרים", callback_data="export_shortage"),
+            InlineKeyboardButton("📥 אקסל ציוד מלא", callback_data="export_excel"),
+            InlineKeyboardButton("📥 אקסל דוח חוסרים", callback_data="export_shortage"),
         ])
-        buttons.append([InlineKeyboardButton("📥 אקסל מול הגדוד", callback_data="export_battalion")])
+        buttons.append([InlineKeyboardButton("📥 אקסל ציוד מול הגדוד", callback_data="export_battalion")])
     buttons.append([InlineKeyboardButton("🔑 קוד כניסה לאפליקציה", callback_data="app_login")])
 
     text = "מה תרצה לעשות?\n\n" + MOVED_TEXT
@@ -310,7 +310,7 @@ async def choose_action(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for item in inventory:
                 holders_text = ", ".join(f"{h['name']}: {h['quantity']}" for h in item["held_by"]) or "אף אחד"
                 lines.append(f"{item['name']}: סה\"כ {item['total']}, במחסן {item['available']} | אצל: {holders_text}")
-            text = "📋 מלאי מול הגדוד:\n\n" + "\n".join(lines)
+            text = "📋 מול הגדוד:\n\n" + "\n".join(lines)
         await send_private_report(context, update.effective_user.id, text, kind="battalion_inventory")
         await query.edit_message_text("✅ נשלח אליך בהודעה פרטית.",
                                        reply_markup=InlineKeyboardMarkup([MAIN_MENU_BUTTON]))
