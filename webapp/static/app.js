@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.14.0";
+const APP_VERSION = "0.15.0";
 const SYNC_EVERY_MS = 15000;
 // כל המכשירים רואים פעולות של מכשירים אחרים תוך 20 שניות. הנתונים קטנים, והעומס על השרת זניח.
 const SNAPSHOT_EVERY_MS = 20000;
@@ -51,6 +51,7 @@ const ICONS = {
   x: ["M6 6l12 12M18 6L6 18"],
   key: ["C8,15,4", "M11 12l9-9M17 6l3 3M15 8l2 2"],
   chat: ["M4 5h16v11H10l-6 4z", "M8 9.5h8M8 12.5h5"],
+  copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
 };
 function icon(name, size = 22, cls = "") {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -1058,9 +1059,9 @@ async function submitSignoff() {
 /* ---------- סיכום לחייל בוואטסאפ, בסוף החתמה ובסוף זיכוי ----------
    פותח את הוואטסאפ של המחתים עם הודעה מוכנה למספר של החייל. ההודעה נשלחת רק כשלוחצים שלח
    בוואטסאפ עצמו. בלי שירות חיצוני ובלי עלות. */
-function waSummaryHref(op) {
+function waSummaryText(op) {
   const s = soldierById(op.soldier_id);
-  if (!s || !s.phone) return null;
+  if (!s) return null;
   const d = new Date(op.client_time || Date.now());
   const date = d.getDate() + "." + (d.getMonth() + 1) + "." + d.getFullYear();
   const line = (name, qty) => "• " + name + (qty > 1 ? " × " + qty : "");
@@ -1068,8 +1069,8 @@ function waSummaryHref(op) {
   const units = op.items.reduce((n, i) => n + i.qty, 0);
   const hello = "שלום " + s.name.split(" ")[0] + ",";
   if (op.type !== "soldier_op") {
-    return waLink(s.phone, [hello, "זה הציוד שחתמת עליו היום (" + date + "):", ""]
-      .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n"));
+    return [hello, "זה הציוד שחתמת עליו היום (" + date + "):", ""]
+      .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
   }
   // זיכוי: מה החזיר היום, ומה עדיין רשום עליו אחריו (כולל חוסרים פתוחים)
   const left = holdingsOf(s.id).map((x) => line(x.name, x.qty));
@@ -1079,19 +1080,58 @@ function waSummaryHref(op) {
     left.length ? ["עדיין חתום עליך:"].concat(left) : ["אין עליך יותר ציוד חתום."],
     missing.length ? ["", "רשום עליך חוסר:"].concat(missing) : [],
     ["", "שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
-  return waLink(s.phone, text);
+  return text;
+}
+
+function waSummaryHref(op) {
+  const s = soldierById(op.soldier_id);
+  const text = s && s.phone ? waSummaryText(op) : null;
+  return text ? waLink(s.phone, text) : null;
+}
+
+/* העתקת ההודעה, למי שאין לו מספר וואטסאפ תקין: מדביקים אותה בכל צ׳אט ומעבירים לבד */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) { /* */ }
+    ta.remove();
+    return ok;
+  }
 }
 
 /* קישור שפותח וואטסאפ עם הודעה מוכנה. הטלפון שמור כ־05XXXXXXXX */
 const waLink = (phone, text) => "https://wa.me/972" + phone.slice(1) + "?text=" + encodeURIComponent(text);
 
 function waSummaryButton(op, cls) {
-  const href = waSummaryHref(op);
-  if (href) return h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer" }, icon("chat", 20), "שלח לחייל סיכום בוואטסאפ");
   const s = soldierById(op.soldier_id);
-  if (!s || !state.user.can_edit) return null;
-  return h("button", { type: "button", class: "btn-link", onclick: () => go("soldieredit", { id: s.id }) },
-    "אין טלפון ל" + s.name.split(" ")[0] + ". הוסף כדי לשלוח לו סיכום בוואטסאפ");
+  if (!s) return null;
+  const href = waSummaryHref(op);
+  const copyBtn = h("button", {
+    type: "button", class: "btn btn-ghost btn-xl btn-copy",
+    onclick: async () => {
+      const text = waSummaryText(op);
+      if (text && await copyText(text)) toast("ההודעה הועתקה. הדבק אותה בצ׳אט ושלח לחייל.");
+      else toast("לא הצלחתי להעתיק. נסה שוב.");
+    },
+  }, icon("copy", 20), "העתק את ההודעה");
+  const addPhone = !s.phone && state.user.can_edit
+    ? h("button", { type: "button", class: "btn-link", onclick: () => go("soldieredit", { id: s.id }) },
+      "אין טלפון ל" + s.name.split(" ")[0] + ". הוסף כדי לשלוח לו סיכום בוואטסאפ")
+    : null;
+  return h("div", { class: "stack-sm" },
+    href ? h("a", { class: cls, href, target: "_blank", rel: "noopener noreferrer" }, icon("chat", 20), "שלח לחייל סיכום בוואטסאפ") : null,
+    copyBtn,
+    addPhone);
 }
 
 /* ---------- מסך 6: בוצע ---------- */
