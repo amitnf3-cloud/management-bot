@@ -5,11 +5,11 @@
 const CACHE = "signoff-v20";
 const SHELL = [
   "/",
-  "/app.css?v=19",
-  "/desk.js?v=19",
+  "/app.css?v=20",
+  "/desk.js?v=20",
   "/fonts/heebo-hebrew.woff2",
   "/fonts/heebo-latin.woff2",
-  "/app.js?v=19",
+  "/app.js?v=20",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",
