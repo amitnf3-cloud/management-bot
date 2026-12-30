@@ -1,7 +1,7 @@
 """
 מיגרציה: פריטים חדשים להחתמה.
 1. השק"ש הקיים נקרא מעכשיו "שקש חדש". ההחתמות שכבר נרשמו עליו נשארות כמו שהן (הן לפי מספר הפריט).
-2. "שקש ישן" ו"חגורת ב'" נוספים עם כמות 0. את הכמות מעדכנים במסך "מצב מחסן" כשהציוד מגיע.
+2. "שקש ישן", "חגורת ב'" ו"מדונה" נוספים עם כמות 0. את הכמות מעדכנים במסך "מצב מחסן" כשהציוד מגיע.
 לא נוגעת בפריט שכבר קיים בשם הזה. בטוח להריץ כמה פעמים.
 """
 import sys
@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from db.operations import get_conn
 from db.signoffs import _norm_name
 
-NEW_ITEMS = ["שקש ישן", "חגורת ב'"]
+NEW_ITEMS = ["שקש ישן", "חגורת ב'", "מדונה"]
 
 
 def _log(cur, item_id, old, new, note):
@@ -43,7 +43,7 @@ def migrate():
                 "INSERT INTO equipment_types (name, layer, total_quantity) VALUES (%s, 'personal', 0) RETURNING id", (name,))
             _log(cur, cur.fetchone()["id"], 0, 0, "פריט חדש")
         conn.commit()
-        print("✅ שקש חדש, שקש ישן וחגורת ב' קיימים ברשימת הפריטים")
+        print("✅ שקש חדש, שקש ישן, חגורת ב' ומדונה קיימים ברשימת הפריטים")
     except Exception:
         conn.rollback()
         raise
