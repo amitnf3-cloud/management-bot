@@ -17,6 +17,7 @@ MIGRATIONS = [
     "migrate_2026_12_08_phone_login.py",
     "migrate_2026_12_08_soldier_notes.py",
     "migrate_2026_12_15_platoon_phone.py",
+    "migrate_2026_12_30_new_items.py",
 ]
 
 

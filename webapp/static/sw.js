@@ -2,7 +2,7 @@
    בקשות נתונים (/api) לא נשמרות כאן: התור שלהן מנוהל באפליקציה עצמה. */
 "use strict";
 
-const CACHE = "signoff-v19";
+const CACHE = "signoff-v20";
 const SHELL = [
   "/",
   "/app.css?v=19",
