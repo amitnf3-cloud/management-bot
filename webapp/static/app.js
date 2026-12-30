@@ -2,7 +2,7 @@
    כל פעולה נשמרת קודם בטלפון (תור), מוצגת מיד, ונשלחת לשרת לבד כשיש רשת. */
 "use strict";
 
-const APP_VERSION = "0.15.0";
+const APP_VERSION = "0.15.1";
 const SYNC_EVERY_MS = 15000;
 // כל המכשירים רואים פעולות של מכשירים אחרים תוך 20 שניות. הנתונים קטנים, והעומס על השרת זניח.
 const SNAPSHOT_EVERY_MS = 20000;
@@ -1069,8 +1069,19 @@ function waSummaryText(op) {
   const units = op.items.reduce((n, i) => n + i.qty, 0);
   const hello = "שלום " + s.name.split(" ")[0] + ",";
   if (op.type !== "soldier_op") {
-    return [hello, "זה הציוד שחתמת עליו היום (" + date + "):", ""]
-      .concat(lines, ["", "סה״כ " + units + " פריטים. שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."]).join("\n");
+    // מה נוסף עכשיו, ומתחת כל מה שחתום עליו (גם מימים קודמים). בחתימה ראשונה: רשימה אחת.
+    const held = holdingsOf(s.id);
+    const heldUnits = held.reduce((n, x) => n + x.qty, 0);
+    const missing = (shortagesBySoldier().get(s.id) || []).map((x) => line(x.name, x.qty));
+    const tail = missing.length ? ["", "רשום עליך חוסר:"].concat(missing) : [];
+    const end = ["", "שמור את ההודעה. אם משהו לא נכון, פנה לרס״פ."];
+    if (heldUnits <= units) {
+      return [hello, "זה הציוד שחתמת עליו היום (" + date + "):", ""]
+        .concat(lines, ["", "סה״כ " + units + " פריטים."], tail, end).join("\n");
+    }
+    return [hello, "נוסף עכשיו לחתימה שלך (" + date + "):", ""]
+      .concat(lines, ["", "סה״כ הציוד שחתום עליך (" + heldUnits + " פריטים):"],
+        held.map((x) => line(x.name, x.qty)), tail, end).join("\n");
   }
   // זיכוי: מה החזיר היום, ומה עדיין רשום עליו אחריו (כולל חוסרים פתוחים)
   const left = holdingsOf(s.id).map((x) => line(x.name, x.qty));
