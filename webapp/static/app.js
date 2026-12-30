@@ -1080,7 +1080,7 @@ function waSummaryText(op) {
         .concat(lines, ["", "סה״כ " + units + " פריטים."], tail, end).join("\n");
     }
     return [hello, "נוסף עכשיו לחתימה שלך (" + date + "):", ""]
-      .concat(lines, ["", "סה״כ הציוד שחתום עליך (" + heldUnits + " פריטים):"],
+      .concat(lines, ["", "סה״כ הציוד שאתה חתום עליו (" + heldUnits + " פריטים):"],
         held.map((x) => line(x.name, x.qty)), tail, end).join("\n");
   }
   // זיכוי: מה החזיר היום, ומה עדיין רשום עליו אחריו (כולל חוסרים פתוחים)
